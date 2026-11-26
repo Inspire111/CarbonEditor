@@ -18,6 +18,14 @@
 		"alphalaneous.tinker": "*",
 		"undefined0.lasso-select": "*"
 	},
+	"settings": {
+		"enabled": {
+			"type": "bool",
+			"name": "Use Carbon Editor",
+			"description": "Turn this off to get the vanilla editor back. It takes effect the next time you open the editor.",
+			"default": true
+		}
+	},
 	"resources": {
 		"fonts": {
 			"inter": {

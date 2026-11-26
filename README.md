@@ -2,14 +2,14 @@
 
 A [Geode](https://geode-sdk.org) mod for Geometry Dash 2.2091 (Windows) that replaces the mobile-first level editor UI with a mode-less, keyboard-and-mouse editor inspired by desktop creative tools like DaVinci Resolve and Blender.
 
-> **Status:** early development (Phase 0 of 7 done). Nothing is playable yet.
+> **Status:** early development (Phases 0 and 1 of 7 done). The new mouse controls work; vanilla's UI is still visible.
 
 Carbon is a personal project and isn't published on the Geode Index, so you build it from source.
 
 ## Planned MVP
 
 - **No modes.** Arming an item in the drawer decides what the left mouse button does: select when nothing is armed, place when something is.
-- **Mouse controls.** Middle-drag pans, drag from empty space draws a marquee, Shift adds to the selection, Tab + click cycles through stacked objects.
+- **Mouse controls.** Middle-drag pans, drag from empty space draws a marquee, Shift adds to the selection, clicking the selected object again cycles through stacked objects.
 - **Item drawer.** Space opens a searchable drawer with every object, favorites and saved objects.
 - **Right-click menu.** Copy, paste at cursor, duplicate, copy/paste state and color, go to layer.
 - **Settings panel.** A right-side panel for the selection's groups, layers, colors and trigger settings.

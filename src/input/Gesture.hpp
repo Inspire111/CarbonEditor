@@ -1,0 +1,13 @@
+#pragma once
+
+namespace carbon {
+    // What the left mouse button is doing (PLAN.md, "Input pipeline"). The middle button only
+    // pans, so InputRouter tracks it on its own.
+    enum class Gesture {
+        None,
+        PendingClick,   // pressed, not yet moved past the drag threshold
+        Lasso,          // dragging a selection rectangle from empty space
+        ObjectDrag,     // dragging from an object: selects it, moves nothing
+        TouchControls,  // a vanilla rotate/scale/transform control owns the touch
+    };
+}

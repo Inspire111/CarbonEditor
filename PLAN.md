@@ -32,7 +32,7 @@ The editor has no modes: whether a drawer item is armed decides what the left mo
 | MB1 drag from empty space | Lasso select | Paint-place: one object per grid cell crossed |
 | Shift + MB1 drag from empty space | Lasso that adds to the selection | Same as MB1 drag |
 | MB1 drag starting on an object | Select that object only, no lasso, no move | Paint-place |
-| Tab + MB1 click | Cycle through the objects stacked under the cursor | Cycle as when nothing is armed; never places (*assumed*) |
+| MB1 click on the only selected object | Select the object behind it in the stack, wrapping back to the top (as vanilla does) | Place, as any click does |
 | Right click on object | Context menu; the object is selected first if it was not | Same |
 | Right click on empty space | Menu with only Paste, pasting at the cursor | Same |
 | Space | Open the drawer and focus its search | Close the drawer (Space never types into search) |
@@ -47,7 +47,7 @@ The editor has no modes: whether a drawer item is armed decides what the left mo
 
 **Decisions taken in this plan:**
 
-- **Shortcuts:** delete, undo, redo, rotate, flip and keyboard nudge stay as GD 2.2091's own editor actions, which players already rebind in GD's keybind menu. Carbon adds only its own actions (drawer toggle, cycle modifier, Save and Play) as Geode keybind settings.
+- **Shortcuts:** delete, undo, redo, rotate, flip and keyboard nudge stay as GD 2.2091's own editor actions, which players already rebind in GD's keybind menu. Carbon adds only its own actions (drawer toggle, Save and Play) as Geode keybind settings.
 - **Keyboard nudge stays on.** The doc says objects cannot be moved in the MVP; that is read as "no new move UI", not "disable vanilla nudge". A setting can turn it off.
 - **Space is taken from vanilla.** In 2.2091, Space is the `Spacebar` action that acts as a swipe modifier; Carbon consumes it for the drawer.
 - **Escape hatch:** a setting "Use Carbon Editor" (default on), read when the editor opens. When off, every Carbon hook is disabled and the vanilla editor runs untouched.
@@ -106,7 +106,7 @@ carbon-editor/
       Theme.hpp            // palette, sizes, font names as constexpr
     input/
       InputRouter.*        // Editor Touch API events + Geode mouse/keyboard events -> gestures
-      Gesture.hpp          // None, PendingClick, Pan, Lasso, PaintPlace, Cycle
+      Gesture.hpp          // None, PendingClick, Lasso, ObjectDrag, TouchControls, PaintPlace
       HitTest.*            // isOverCarbonUI(point), objectsAt(point)
       Shortcuts.*          // Carbon keybind settings + EditorUI::handleAction filter
     ui/
@@ -136,7 +136,7 @@ carbon-editor/
 - **Middle** starts `Pan` and swallows the touch. Each move shifts `m_editorLayer->m_objectLayer` by the screen delta, then calls `constrainGameLayerPosition()` and `updateSlider()`.
 - **Right** hit-tests objects, selects the top one if it is not already selected, and opens `ContextMenu` at the cursor; over empty space it opens the Paste-only menu.
 - **Left** enters `PendingClick`. Moving more than 4 screen points turns it into `PaintPlace` (armed), `Lasso` (started on empty space) or a no-op drag (started on an object). Releasing without moving applies the click rules from the spec table.
-- Vanilla touch behavior Carbon must cancel is cancelled through Editor Touch API events: `MoveCamera` (MB1 panning), `SelectSwipeRectangle` and `HandleSwipeSelection` (replaced by Carbon's lasso), `BeginFreeMove` (no dragging objects in the MVP). `GetSelectableObject` is where Tab-cycling plugs in, using vanilla's `m_cycleIndex`.
+- Vanilla touch behavior Carbon must cancel is cancelled through Editor Touch API events: `MoveCamera` (MB1 panning), `SelectSwipeRectangle` and `HandleSwipeSelection` (replaced by Carbon's lasso), `BeginFreeMove` (no dragging objects in the MVP). Carbon picks and cycles stacked objects itself (Phase 1 notes), so `GetSelectableObject` is not used.
 - **Keyboard:** a `KeyboardInputEvent` listener takes Space before vanilla sees it. A hook on `EditorUI::handleAction` drops the vanilla actions that conflict with a mode-less editor: `Spacebar` (20069), `CreateMode`/`EditMode`/`DeleteMode`/`ViewMode` (20027–20030), `Swipe` (20051) and `FreeMove` (20050). `DeselectAll` (20006) passes through and also disarms the drawer item.
 - **Text fields:** while the drawer search has focus, Carbon keybinds stay silent because Geode keybind settings default to `allow-in-text-inputs: false`; Space and Esc are still read by the drawer itself.
 
@@ -212,7 +212,7 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 1. Add the `enabled` setting. In each `$modify`, use `onModify` to set hooks to not auto-enable and toggle them from the setting, the pattern Tinker uses in `InputsHandler.hpp`. The value is read once when the editor opens.
 2. Create `CarbonEditor` in a hook on `EditorUI::init`, after the original returns, and store it in the hook's `Fields`.
 3. Write `EditorBridge` with: `objectsAt(point)`, `pickTop(objects)` via `getCycledObject`, `select(obj)`, `toggle(obj)`, `selectMany(objects, additive)` via `selectObjects`, `deselectAll()`, `objectsInRect(rect)` via `LevelEditorLayer::objectsInRect(rect, false)`, `pan(delta)`. Skip objects on locked layers (`isLayerLocked`) and objects `canSelectObject` rejects.
-4. Write `InputRouter` on Editor Touch API events: MMB pan, MB1 click select, Shift toggle, Tab + click cycle, marquee lasso on drag from empty space (a rectangle, like vanilla's swipe box), Shift lasso adds. Draw the marquee with `LassoOverlay` in `accent` and `accentSoft`.
+4. Write `InputRouter` on Editor Touch API events: MMB pan, MB1 click select, Shift toggle, click again to cycle through a stack, marquee lasso on drag from empty space (a rectangle, like vanilla's swipe box), Shift lasso adds. Draw the marquee with `LassoOverlay` in `accent` and `accentSoft`.
 5. Cancel the vanilla behaviors listed in Architecture: MB1 pan, swipe selection, free move.
 6. Put the editor in Edit mode when it opens. Vanilla switches to its last-used mode just after `EditorUI::init` returns (Phase 0 findings), so do this after that, not inside `init`.
 7. Leave input alone during playtest (`m_editorLayer->m_playbackMode != PlaybackMode::Not`), so the player's clicks still jump.
@@ -224,9 +224,25 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 - Click selects one object; click on empty space deselects; Shift-click adds and removes.
 - Dragging from empty space draws the marquee and selects what it covers; Shift adds to the existing selection.
 - Dragging from an object selects only that object and moves nothing.
-- Tab + click steps through stacked objects.
+- Clicking the selected object again steps through stacked objects.
 - Undo, redo, delete, rotate, flip and keyboard nudge still work through GD's own keybinds.
 - With `enabled` off, the vanilla editor behaves exactly as without the mod.
+
+**Status: done (26 Nov 2026).** Every check above passed in game, and the Geode log showed no Carbon warnings. After testing, Tab + click was replaced by clicking the selected object again (see below). That version builds but hasn't been tried in game yet.
+
+**Implementation notes (26 Nov 2026):**
+
+- Carbon takes MB1 only in Edit mode. In vanilla's Build, Delete and View tabs (still visible until Phase 2), vanilla keeps MB1, but its camera drag is cancelled. A drag that would have panned does nothing on release, instead of placing or deleting an object at its start.
+- A click on a visible vanilla rotate, scale or transform control goes to vanilla, so those controls keep working.
+- A plain click picks the object drawn on top: highest z layer, then z order, then the newest object. This replaces `getCycledObject`, which picks the least recently picked object and so cycles on every click.
+- Cycling works as in vanilla but without a modifier key: clicking the only selected object again selects the object behind it in the same top-first stack, and wraps back to the top. With several objects selected, a click selects the top object. This replaces the planned Tab + click and its `cycle-modifier` keybind.
+- Dragging from an object moves nothing. If the drag starts on a selected object the selection is kept, so a later move tool can drag it; otherwise the drag selects as a click would.
+- Every selection change records vanilla's selection undo step (`createUndoSelectObject`) and plays vanilla's selection sounds (121 for clicks, 122 for the marquee), as vanilla's own selection does.
+- Carbon's Editor Touch API listeners use priority -1000, so they run before the API's own listeners (priority 0), which hand left clicks to vanilla.
+- Panning calls `constrainGameLayerPosition(-100, -100)`, the margins vanilla's own camera drag uses.
+- Phase 1 has one hook, `EditorUI::init`, which adds nothing when `enabled` is off. Hooks added in later phases need the `onModify` toggle pattern.
+- `HitTest` waits for Phase 2, when the first Carbon widget exists.
+- Shift-clicking empty space keeps the selection.
 
 ### Phase 2 — UI shell
 
@@ -294,7 +310,7 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 
 ### Phase 7 — Hardening and release
 
-1. Shortcuts: add Carbon's `keybind` settings (category `editor`): Toggle drawer (Space), Cycle modifier (Tab, held), Save and Play (Ctrl+Enter). Filter vanilla actions in `handleAction` as described in Architecture.
+1. Shortcuts: add Carbon's `keybind` settings (category `editor`): Toggle drawer (Space), Save and Play (Ctrl+Enter). Filter vanilla actions in `handleAction` as described in Architecture.
 2. Esc order: close context menu, then drawer, then disarm, then vanilla pause.
 3. Test with GD's 2.2091 editor windows (Find Object, Grid Settings, Move Step, Editor Commands; all `EditorWindowPopup` subclasses) open: they must stay on top of Carbon UI and receive their clicks.
 4. Optional: list tabs from Editor Tab API's `getAllTabs()` as extra drawer sections so other mods' tabs are not lost.
@@ -423,7 +439,7 @@ The biggest risk is building on three beta dependencies that change almost daily
 - [ ] Open and close the editor 5 times in a row with no crash or leaked nodes (DevTools tree is clean after exit).
 - [ ] On a large level (50,000+ objects): marquee over 5,000 objects, scroll the full drawer, pan across the whole level; frame rate stays at the game's cap.
 - [ ] Every context-menu item, then undo and redo it.
-- [ ] Locked editor layers are never selected by click, marquee or Tab-cycle.
+- [ ] Locked editor layers are never selected by click, marquee or click-cycling.
 - [ ] Playtest from the start and from a start position; stop, pause; Carbon input is inactive during playtest.
 - [ ] Window resize, fullscreen toggle and texture reload: Carbon UI rebuilds in the right place.
 - [ ] GD's own keybind menu: rebinding Undo or Delete still works with Carbon on.

@@ -4,7 +4,7 @@ A Windows-only Geode mod that replaces Geometry Dash's level editor UI with a mo
 
 **The full spec and build plan is [PLAN.md](PLAN.md). Read it before starting any work.**
 
-**Status:** Phase 0 done (26 Nov 2026). Next is Phase 1.
+**Status:** Phases 0 and 1 done (26 Nov 2026). Phase 2 (UI shell) is next.
 
 Carbon is a personal mod. It won't be submitted to the Geode Index, which rejects mods that are mostly AI-written, so don't add index-submission steps.
 
@@ -42,6 +42,13 @@ The build packages the mod and installs the `.geode` into GD's mods folder, so a
 3. **Hide, never delete, vanilla UI.** Vanilla stays in Edit mode (3) when nothing is armed and in Build mode (2) when an item is armed.
 4. Every Carbon hook must respect the `enabled` setting (read once when the editor opens). With it off, the vanilla editor runs untouched.
 5. All colors, sizes and font names live in `Theme.hpp`.
+
+## Conventions
+
+- **Editor Touch API listeners** use priority -1000, so they run before the API's own listeners (priority 0), which hand left clicks to vanilla. Return `ListenerResult::Stop` for touches Carbon owns.
+- **Vanilla mode numbers** (`m_selectedMode`): 1 delete, 2 build, 3 edit, 4 view.
+- **Selection changes** go through `EditorBridge`, which records vanilla's selection undo step, plays vanilla's selection sound and refreshes the editor's buttons and info label.
+- **Include paths** are relative to `src/` (`#include "core/EditorBridge.hpp"`).
 
 ## Dependencies
 
