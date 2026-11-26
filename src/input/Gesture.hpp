@@ -9,5 +9,6 @@ namespace carbon {
         Lasso,          // dragging a selection rectangle from empty space
         ObjectDrag,     // dragging from an object: selects it, moves nothing
         TouchControls,  // a vanilla rotate/scale/transform control owns the touch
+        OverUI,         // pressed on Carbon's UI: does nothing until released
     };
 }

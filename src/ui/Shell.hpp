@@ -1,0 +1,44 @@
+#pragma once
+
+#include <Geode/Geode.hpp>
+
+#include <unordered_set>
+
+namespace carbon {
+    class EditorBridge;
+    class LayerBar;
+    class LeftRail;
+
+    // Carbon's screen layout. It hides vanilla's editor UI by moving it into one invisible
+    // container (nothing is deleted, and vanilla keeps its pointers), and lays out Carbon's own
+    // UI around the canvas.
+    class Shell : public cocos2d::CCNode {
+    public:
+        static Shell* create(EditorUI* ui, EditorBridge& bridge);
+
+        // The screen area not covered by Carbon's UI, in points.
+        cocos2d::CCRect canvasRect() const { return m_canvas; }
+        // Whether a screen point (in points, not rotated with the camera) is on Carbon's UI.
+        bool contains(cocos2d::CCPoint screenPoint) const;
+
+    private:
+        Shell(EditorUI* ui, EditorBridge& bridge);
+        bool init() override;
+        void update(float dt) override;
+
+        // Moves vanilla's UI nodes into the hidden container, including ones vanilla or other
+        // mods add after the editor opened.
+        void hideVanillaUI();
+        bool shouldHide(cocos2d::CCNode* node) const;
+        void layout(cocos2d::CCSize screen);
+
+        EditorUI* m_ui;
+        EditorBridge& m_bridge;
+        cocos2d::CCNode* m_vanillaUI = nullptr;
+        LeftRail* m_rail = nullptr;
+        LayerBar* m_layerBar = nullptr;
+        cocos2d::CCSize m_screen;
+        cocos2d::CCRect m_canvas;
+        std::unordered_set<cocos2d::CCNode*> m_reportedNodes;
+    };
+}

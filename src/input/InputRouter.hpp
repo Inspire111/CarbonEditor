@@ -9,6 +9,7 @@
 
 namespace carbon {
     class EditorBridge;
+    class HitTest;
     class LassoOverlay;
 
     // Every editor mouse event goes through here and becomes a gesture (PLAN.md, Architecture
@@ -16,7 +17,7 @@ namespace carbon {
     // hand left clicks to vanilla's touch code.
     class InputRouter {
     public:
-        InputRouter(EditorBridge& bridge, LassoOverlay* lasso);
+        InputRouter(EditorBridge& bridge, HitTest const& hitTest, LassoOverlay* lasso);
 
         // The listeners capture `this`.
         InputRouter(InputRouter const&) = delete;
@@ -36,6 +37,7 @@ namespace carbon {
         void resetLeft();
 
         EditorBridge& m_bridge;
+        HitTest const& m_hitTest;
         LassoOverlay* m_lasso;  // child of the EditorUI, which outlives this router
 
         Gesture m_gesture = Gesture::None;

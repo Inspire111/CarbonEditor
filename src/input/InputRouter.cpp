@@ -1,6 +1,7 @@
 #include "input/InputRouter.hpp"
 
 #include "core/EditorBridge.hpp"
+#include "input/HitTest.hpp"
 #include "ui/LassoOverlay.hpp"
 
 #include <alphalaneous.editor-touch-api/Events.hpp>
@@ -26,7 +27,8 @@ namespace {
     }
 }
 
-carbon::InputRouter::InputRouter(EditorBridge& bridge, LassoOverlay* lasso) : m_bridge(bridge), m_lasso(lasso) {
+carbon::InputRouter::InputRouter(EditorBridge& bridge, HitTest const& hitTest, LassoOverlay* lasso)
+    : m_bridge(bridge), m_hitTest(hitTest), m_lasso(lasso) {
     using namespace alpha::editor_touch;
 
     m_listeners.push_back(TouchBegin().listen([this](TouchAction& ret, Touch* touch) {
@@ -52,6 +54,17 @@ carbon::InputRouter::InputRouter(EditorBridge& bridge, LassoOverlay* lasso) : m_
 }
 
 bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
+    // Carbon's buttons take their own clicks through their menus. A click anywhere else on
+    // Carbon's UI (the rail's background, say) does nothing, in every state.
+    if (m_hitTest.isMouseOverCarbonUI()) {
+        if (touch->getButton() == MouseButton::Left) {
+            this->resetLeft();
+            m_gesture = Gesture::OverUI;
+        }
+        ret = TouchAction::Swallow;
+        return ListenerResult::Stop;
+    }
+
     // During a playtest every click goes to vanilla, so the player still jumps.
     if (m_bridge.isPlaytesting()) return ListenerResult::Propagate;
 
@@ -118,6 +131,7 @@ bool carbon::InputRouter::onTouchMoved(Touch* touch) {
             return ListenerResult::Stop;
 
         case Gesture::ObjectDrag:
+        case Gesture::OverUI:
             return ListenerResult::Stop;
     }
     return ListenerResult::Propagate;
@@ -151,6 +165,7 @@ bool carbon::InputRouter::onTouchEnded(Touch* touch) {
             return ListenerResult::Stop;
 
         case Gesture::ObjectDrag:
+        case Gesture::OverUI:
             m_gesture = Gesture::None;
             return ListenerResult::Stop;
     }

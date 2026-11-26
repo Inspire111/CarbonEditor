@@ -29,4 +29,30 @@ namespace carbon::theme {
 
     // Marquee outline width, in points.
     constexpr float lassoStrokeWidth = 0.5f;
+
+    // Fonts. Geode converts each TTF so one em is this many points at every texture quality
+    // (Phase 0 findings), so a label's scale is its size in points divided by fontEm.
+    constexpr char const* fontRegular = GEODE_MOD_ID "/inter.fnt";
+    constexpr char const* fontSemibold = GEODE_MOD_ID "/inter-semibold.fnt";
+    constexpr float fontEm = 16.f;
+    constexpr float bodyText = 4.5f;
+    constexpr float smallText = 3.8f;
+    constexpr float sectionTitle = 5.f;
+
+    // Sizes, in points.
+    constexpr float dividerWidth = 0.5f;   // lines between areas
+    constexpr float cornerRadius = 1.5f;   // fields and buttons; panels are square
+    constexpr float iconSize = 9.f;        // icon drawing box inside a button
+    constexpr float iconStroke = 0.45f;    // half the width of an icon's lines
+
+    constexpr float railWidth = 26.f;
+    constexpr float railButton = 18.f;
+    constexpr float railGap = 4.f;
+    constexpr float railGroupGap = 9.f;    // between button groups, with a divider in the middle
+
+    constexpr float layerBarMargin = 4.f;  // from the canvas's top and right edges
+    constexpr float layerBarHeight = 16.f;
+    constexpr float layerBarButton = 14.f;
+    constexpr float layerBarLabelWidth = 22.f;
+    constexpr float layerBarPadding = 1.f;
 }

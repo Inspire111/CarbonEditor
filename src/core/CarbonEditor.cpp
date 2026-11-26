@@ -1,24 +1,32 @@
 #include "core/CarbonEditor.hpp"
 
 #include "core/Settings.hpp"
+#include "input/HitTest.hpp"
 #include "input/InputRouter.hpp"
 #include "ui/LassoOverlay.hpp"
+#include "ui/Shell.hpp"
 
 #include <Geode/modify/EditorUI.hpp>
 
 using namespace geode::prelude;
 
 namespace {
-    // Above the canvas and vanilla's toolbars.
+    // Carbon's UI sits above the canvas overlays vanilla keeps (its rotate and scale controls),
+    // and the marquee above Carbon's UI.
+    constexpr int kShellZOrder = 100;
     constexpr int kLassoZOrder = 1000;
 }
 
 carbon::CarbonEditor::CarbonEditor(EditorUI* ui) : m_bridge(ui) {
+    m_shell = Shell::create(ui, m_bridge);
+    ui->addChild(m_shell, kShellZOrder);
+
     m_lasso = LassoOverlay::create();
     m_lasso->setID("lasso-overlay"_spr);
     ui->addChild(m_lasso, kLassoZOrder);
 
-    m_input = std::make_unique<InputRouter>(m_bridge, m_lasso);
+    m_hitTest = std::make_unique<HitTest>(m_shell);
+    m_input = std::make_unique<InputRouter>(m_bridge, *m_hitTest, m_lasso);
 }
 
 carbon::CarbonEditor::~CarbonEditor() = default;

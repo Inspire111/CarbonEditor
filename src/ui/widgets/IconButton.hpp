@@ -1,0 +1,36 @@
+#pragma once
+
+#include "ui/Icons.hpp"
+
+#include <Geode/Geode.hpp>
+
+#include <functional>
+
+namespace carbon {
+    // A square button with one icon. It is a menu item, so the CCMenu holding it handles its
+    // touches. "Active" tints it (accent by default) to show a state that is on.
+    class IconButton : public cocos2d::CCMenuItem {
+    public:
+        static IconButton* create(Icon icon, float size, std::function<void()> onClick);
+
+        void setIcon(Icon icon);
+        void setActive(bool active);
+        void setActiveColor(cocos2d::ccColor3B color);
+
+        void setEnabled(bool enabled) override;
+        void selected() override;
+        void unselected() override;
+        void activate() override;
+
+    private:
+        bool init(Icon icon, float size, std::function<void()> onClick);
+        void redraw();
+
+        cocos2d::CCDrawNode* m_drawing = nullptr;
+        Icon m_icon = Icon::Play;
+        float m_size = 0.f;
+        bool m_active = false;
+        cocos2d::ccColor3B m_activeColor;
+        std::function<void()> m_onClick;
+    };
+}

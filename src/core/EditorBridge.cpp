@@ -212,3 +212,102 @@ void carbon::EditorBridge::enterEditMode() {
 bool carbon::EditorBridge::isPlaytesting() const {
     return m_ui->m_editorLayer->m_playbackMode != PlaybackMode::Not;
 }
+
+bool carbon::EditorBridge::isPlaytestRunning() const {
+    return m_ui->m_editorLayer->m_playbackMode == PlaybackMode::Playing;
+}
+
+bool carbon::EditorBridge::isMusicPlaying() const {
+    return m_ui->m_playbackActive;
+}
+
+bool carbon::EditorBridge::areLinkControlsOn() const {
+    return !m_ui->m_linkControlsDisabled;
+}
+
+std::string carbon::EditorBridge::currentLayerLabel() const {
+    auto label = m_ui->m_currentLayerLabel;
+    return label ? label->getString() : "";
+}
+
+bool carbon::EditorBridge::isCurrentLayerLocked() const {
+    int layer = m_ui->m_editorLayer->m_currentLayer;
+    return layer >= 0 && m_ui->m_editorLayer->isLayerLocked(layer);
+}
+
+CCMenuItem* carbon::EditorBridge::buttonByID(char const* id, CCMenuItem* fallback) const {
+    auto item = typeinfo_cast<CCMenuItem*>(m_ui->getChildByIDRecursive(id));
+    return item ? item : fallback;
+}
+
+CCMenuItem* carbon::EditorBridge::vanillaButton(VanillaButton button) const {
+    switch (button) {
+        case VanillaButton::MusicPlayback: return m_ui->m_playbackBtn;
+        // Found by Node ID first. The bindings' m_playtestPauseBtn turned out to be the editor's
+        // pause button, so the playtest members are only a fallback.
+        case VanillaButton::Playtest:
+            return this->buttonByID("playtest-button", m_ui->m_playtestBtn);
+        case VanillaButton::StopPlaytest:
+            return this->buttonByID("stop-playtest-button", m_ui->m_playtestStopBtn);
+        case VanillaButton::Link: return m_ui->m_linkBtn;
+        case VanillaButton::Unlink: return m_ui->m_unlinkBtn;
+        case VanillaButton::EnableLink: return m_ui->m_enableLinkBtn;
+        case VanillaButton::PrevLayer: return m_ui->m_layerPrevBtn;
+        case VanillaButton::NextLayer: return m_ui->m_layerNextBtn;
+        // These two have no member; Node IDs names them.
+        case VanillaButton::LockLayer:
+            return typeinfo_cast<CCMenuItem*>(m_ui->getChildByIDRecursive("lock-layer-button"));
+        case VanillaButton::AllLayers:
+            return typeinfo_cast<CCMenuItem*>(m_ui->getChildByIDRecursive("all-layers-button"));
+    }
+    return nullptr;
+}
+
+bool carbon::EditorBridge::isShown(VanillaButton button) const {
+    // The button's own visibility, which vanilla keeps up to date even though Carbon hides the
+    // container it sits in.
+    auto item = this->vanillaButton(button);
+    return item && item->isVisible();
+}
+
+bool carbon::EditorBridge::isEnabled(VanillaButton button) const {
+    auto item = this->vanillaButton(button);
+    return item && item->isVisible() && item->isEnabled();
+}
+
+void carbon::EditorBridge::press(VanillaButton button) {
+    if (!this->isEnabled(button)) return;
+    this->vanillaButton(button)->activate();
+}
+
+void carbon::EditorBridge::openSettings() {
+    m_ui->onSettings(nullptr);
+}
+
+void carbon::EditorBridge::openPauseMenu() {
+    m_ui->onPause(nullptr);
+}
+
+void carbon::EditorBridge::saveAndPlay() {
+    // Proven in Phase 0: a pause layer the player never sees does the saving and the scene switch.
+    if (this->isPlaytesting()) return;
+    auto pause = EditorPauseLayer::create(m_ui->m_editorLayer);
+    if (!pause) {
+        log::error("Save and Play: could not create the pause layer");
+        return;
+    }
+    pause->setVisible(false);
+    CCDirector::get()->getRunningScene()->addChild(pause);
+    // If the scene never changes, take the invisible layer away again so it can't block input.
+    pause->runAction(CCSequence::create(
+        CCDelayTime::create(5.f),
+        CallFuncExt::create([] { log::error("Save and Play: the level did not open"); }),
+        CCRemoveSelf::create(),
+        nullptr
+    ));
+    pause->onSaveAndPlay(nullptr);
+}
+
+void carbon::EditorBridge::removeToolbarStrip() {
+    m_ui->m_toolbarHeight = 0.f;
+}

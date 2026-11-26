@@ -261,6 +261,20 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 - Clicks on Carbon UI never select or place on the canvas behind it.
 - Resizing the window keeps every element in place.
 
+**Status: done (26 Nov 2026).** Every check above passed in game: only Carbon UI shows before, during and after a playtest; every rail and layer button works, including Save and Play; canvas clicks reach the bottom edge; clicks on the rail never reach the canvas; resizing and fullscreen keep the layout. The first build's playtest button opened the pause menu, which was fixed (see the last note) and passed on retest.
+
+**Implementation notes (26 Nov 2026):**
+
+- `Shell` moves the vanilla nodes in one table (Phase 0's child list) into the hidden container `vanilla-ui`, plus every build tab bar (an ID ending in `-tab-bar` or any `EditButtonBar`). It sweeps every frame, so nodes vanilla or Editor Tab API add later are hidden too. The first sweep runs on the first frame, after every mod's `EditorUI::init` hook. Nodes it leaves visible are logged once at debug level, to audit the table.
+- Editor Touch API's over-menu check skips menus with a hidden parent (`nodeIsVisible`), so hidden vanilla menus don't block canvas clicks.
+- `m_toolbarHeight` is set to 0 every frame, which removes the strip at the bottom that swallowed canvas touches.
+- Carbon's buttons press vanilla's hidden buttons (`EditorBridge::press`) and mirror whether vanilla shows and enables them, so vanilla's enable rules keep working. Vanilla shows the link controls only when they are on in GD's editor settings, and the rail follows that. Settings and pause call `onSettings` and `onPause`; Save and Play reuses the Phase 0 code.
+- Icons are drawn with `CCDrawNode` lines in code (`ui/Icons.cpp`), so they need no image files and recolor for every state. They can be swapped for 64 px images later.
+- The layout follows the screen size in points, checked every frame, instead of listening to `WindowResizeEvent`.
+- `HitTest` uses the real mouse position, since Editor Touch API rotates touch points with the camera. A press on Carbon's UI outside a button does nothing until it is released.
+- No hover highlight or tooltips yet.
+- The bindings' `m_playtestPauseBtn` is the editor's pause button (pressing it opened the pause menu), and vanilla's playtest button itself starts, pauses and resumes a playtest. The playtest and stop buttons are found by Node ID (`playtest-button`, `stop-playtest-button`), with the members as fallback.
+
 ### Phase 3 — Context menu
 
 1. On right click over an object, select it if needed and open `ContextMenu` at the cursor, clamped inside the screen. On right click over empty space, open the same menu with only Paste, disabled when the clipboard is empty. Keep the screen point and its world position.
@@ -287,7 +301,7 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 4. Build every cell once when the drawer is first opened, as vanilla builds all its create buttons when the editor opens. Log how long it takes. Switch to creating cells only for the rows on screen if that build or scrolling measurably stutters.
 5. Icons: create the vanilla button through `EditorUI::getCreateBtn(id, bg)` and reuse its sprite, so icons match vanilla. Hover shows a tooltip with the name and ID.
 6. Clicking a cell arms it (accent outline and fill) and puts vanilla in Build mode with that ID. Clicking the armed cell again, or the Deselect shortcut, disarms and returns to Edit mode. Right click on a cell toggles favorite.
-7. Paint-place: MB1 drag while armed lets vanilla build-mode swipe place along the path. Force vanilla swipe on only for the duration of the drag.
+7. Paint-place: MB1 drag while armed lets vanilla build-mode swipe place along the path. Vanilla needs Shift held (or its swipe toggle) for this; Carbon needs no modifier. Force vanilla swipe on only for the duration of the drag, so a plain MB1 drag places multiple objects.
 
 **Done when:**
 

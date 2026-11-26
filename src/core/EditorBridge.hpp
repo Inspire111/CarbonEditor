@@ -44,9 +44,44 @@ namespace carbon {
         // Editor state
         bool isEditMode() const;
         void enterEditMode();
-        bool isPlaytesting() const;
+        bool isPlaytesting() const;      // playing or paused
+        bool isPlaytestRunning() const;  // playing, not paused
+        bool isMusicPlaying() const;
+        bool areLinkControlsOn() const;  // vanilla's link quick toggle
+        std::string currentLayerLabel() const;
+        bool isCurrentLayerLocked() const;
+
+        // Vanilla's hidden buttons. Carbon's own buttons press these, so vanilla's handlers and
+        // enable rules keep working, and mirror whether vanilla shows and enables them.
+        enum class VanillaButton {
+            MusicPlayback,
+            Playtest,
+            StopPlaytest,
+            Link,
+            Unlink,
+            EnableLink,
+            PrevLayer,
+            NextLayer,
+            LockLayer,
+            AllLayers,
+        };
+        bool isShown(VanillaButton button) const;
+        bool isEnabled(VanillaButton button) const;
+        void press(VanillaButton button);
+
+        void openSettings();
+        void openPauseMenu();
+        // Saves the level and opens it in play mode, as the pause menu's Save and Play does.
+        void saveAndPlay();
+
+        // Vanilla's toolbar strip at the bottom of the screen swallows canvas touches; Carbon's
+        // canvas reaches the bottom edge.
+        void removeToolbarStrip();
 
     private:
+        cocos2d::CCMenuItem* vanillaButton(VanillaButton button) const;
+        cocos2d::CCMenuItem* buttonByID(char const* id, cocos2d::CCMenuItem* fallback) const;
+
         bool isSelectable(GameObject* object) const;
         bool hasSelection() const;
         void refreshAfterSelectionChange();

@@ -1,0 +1,142 @@
+﻿#include "ui/Shell.hpp"
+
+#include "core/EditorBridge.hpp"
+#include "core/Theme.hpp"
+#include "ui/LayerBar.hpp"
+#include "ui/LeftRail.hpp"
+
+#include <array>
+#include <string_view>
+
+using namespace geode::prelude;
+
+namespace {
+    // Every vanilla node Carbon hides, by Node IDs (Phase 0 findings list EditorUI's children).
+    // Build tab bars are matched separately, since Editor Tab API rebuilds them.
+    constexpr std::array<std::string_view, 22> kHiddenNodes{
+        "object-info-label",
+        "background-sprite",
+        "position-slider",
+        "zoom-menu",
+        "spacer-line-left",
+        "spacer-line-right",
+        "layer-locked-sprite",
+        "toolbar-categories-menu",
+        "toolbar-toggles-menu",
+        "undo-menu",
+        "playback-menu",
+        "playtest-menu",
+        "link-menu",
+        "delete-category-menu",
+        "zoom-label",
+        "dpad-move-node",
+        "settings-menu",
+        "show-ui-menu",
+        "layer-menu",
+        "editor-buttons-menu",
+        "lock-layer-menu",
+        "build-tabs-menu",
+    };
+
+    constexpr std::string_view kTabBarSuffix = "-tab-bar";
+    constexpr std::string_view kCarbonPrefix = GEODE_MOD_ID "/";
+
+    // Above vanilla's canvas overlays, below Carbon's marquee.
+    constexpr int kRailZOrder = 50;
+}
+
+carbon::Shell::Shell(EditorUI* ui, EditorBridge& bridge) : m_ui(ui), m_bridge(bridge) {}
+
+carbon::Shell* carbon::Shell::create(EditorUI* ui, EditorBridge& bridge) {
+    auto ret = new Shell(ui, bridge);
+    if (ret->init()) {
+        ret->autorelease();
+        return ret;
+    }
+    delete ret;
+    return nullptr;
+}
+
+bool carbon::Shell::init() {
+    if (!CCNode::init()) return false;
+
+    this->setID("shell"_spr);
+
+    m_vanillaUI = CCNode::create();
+    m_vanillaUI->setID("vanilla-ui"_spr);
+    m_vanillaUI->setVisible(false);
+    m_ui->addChild(m_vanillaUI);
+
+    m_rail = LeftRail::create(m_bridge);
+    m_rail->setID("left-rail"_spr);
+    this->addChild(m_rail, kRailZOrder);
+
+    m_layerBar = LayerBar::create(m_bridge);
+    m_layerBar->setID("layer-bar"_spr);
+    this->addChild(m_layerBar, kRailZOrder);
+
+    // Vanilla's UI is hidden from the first frame on, once every mod's EditorUI::init hook has run.
+    this->layout(CCDirector::get()->getWinSize());
+    this->scheduleUpdate();
+    return true;
+}
+
+bool carbon::Shell::shouldHide(CCNode* node) const {
+    std::string_view id(node->getID());
+    if (id.starts_with(kCarbonPrefix)) return false;
+    if (id.ends_with(kTabBarSuffix)) return true;
+    if (typeinfo_cast<EditButtonBar*>(node)) return true;
+    return std::find(kHiddenNodes.begin(), kHiddenNodes.end(), id) != kHiddenNodes.end();
+}
+
+void carbon::Shell::hideVanillaUI() {
+    std::vector<CCNode*> toHide;
+    for (auto child : CCArrayExt<CCNode*>(m_ui->getChildren())) {
+        if (child == m_vanillaUI) continue;
+        if (this->shouldHide(child)) {
+            toHide.push_back(child);
+        }
+        else if (m_reportedNodes.insert(child).second) {
+            // Log each node Carbon leaves alone once, so the hide table is easy to audit.
+            std::string_view id(child->getID());
+            if (!id.starts_with(kCarbonPrefix) && !typeinfo_cast<FLAlertLayer*>(child)) {
+                log::debug("Leaving editor node visible: {} ({})", id.empty() ? "no ID" : id, getObjectName(child));
+            }
+        }
+    }
+
+    for (auto node : toHide) {
+        // Keep the node alive and its actions running while it changes parent. The container has
+        // no transform, so the node stays where it was.
+        node->retain();
+        node->removeFromParentAndCleanup(false);
+        m_vanillaUI->addChild(node, node->getZOrder());
+        node->release();
+    }
+}
+
+void carbon::Shell::layout(CCSize screen) {
+    m_screen = screen;
+    m_canvas = {theme::railWidth, 0.f, screen.width - theme::railWidth, screen.height};
+    m_rail->layout(screen);
+    m_layerBar->layout(m_canvas);
+}
+
+void carbon::Shell::update(float) {
+    this->hideVanillaUI();
+    m_bridge.removeToolbarStrip();
+
+    // The screen size in points changes with the window's aspect ratio.
+    auto screen = CCDirector::get()->getWinSize();
+    if (screen.width != m_screen.width || screen.height != m_screen.height) {
+        this->layout(screen);
+    }
+
+    m_rail->refresh();
+    m_layerBar->refresh();
+}
+
+bool carbon::Shell::contains(CCPoint screenPoint) const {
+    return m_rail->boundingBox().containsPoint(screenPoint)
+        || m_layerBar->boundingBox().containsPoint(screenPoint);
+}
