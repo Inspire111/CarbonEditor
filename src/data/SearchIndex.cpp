@@ -108,6 +108,19 @@ std::vector<carbon::SearchIndex::Match> carbon::SearchIndex::search(std::string_
     return matches;
 }
 
+std::optional<carbon::SearchIndex::Tier> carbon::SearchIndex::matchTitle(std::string_view title, std::string_view query) {
+    std::string queryKey;
+    normalize(query, queryKey, nullptr);
+    if (queryKey.empty()) return std::nullopt;
+
+    std::string titleKey;
+    std::vector<std::size_t> wordStarts;
+    normalize(title, titleKey, &wordStarts);
+    auto result = rank(titleKey, wordStarts, {}, queryKey);
+    if (!result || result->tier == Tier::Substring) return std::nullopt;
+    return result->tier;
+}
+
 std::size_t carbon::SearchIndex::namedCount() const {
     return std::count_if(m_entries.begin(), m_entries.end(), [](Entry const& entry) {
         return !entry.key.empty();

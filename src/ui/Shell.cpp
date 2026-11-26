@@ -5,6 +5,7 @@
 #include "ui/ContextMenu.hpp"
 #include "ui/LayerBar.hpp"
 #include "ui/LeftRail.hpp"
+#include "ui/drawer/Drawer.hpp"
 
 #include <array>
 #include <string_view>
@@ -42,16 +43,18 @@ namespace {
     constexpr std::string_view kTabBarSuffix = "-tab-bar";
     constexpr std::string_view kCarbonPrefix = GEODE_MOD_ID "/";
 
-    // Above vanilla's canvas overlays, below Carbon's marquee. The context menu opens over
-    // everything else of Carbon's.
+    // Above vanilla's canvas overlays, below Carbon's marquee. The drawer slides over the rail's
+    // corner, and the context menu opens over everything else of Carbon's.
     constexpr int kRailZOrder = 50;
+    constexpr int kDrawerZOrder = 55;
     constexpr int kContextMenuZOrder = 60;
 }
 
-carbon::Shell::Shell(EditorUI* ui, EditorBridge& bridge) : m_ui(ui), m_bridge(bridge) {}
+carbon::Shell::Shell(EditorUI* ui, EditorBridge& bridge, CarbonEditor& editor)
+    : m_ui(ui), m_bridge(bridge), m_editor(editor) {}
 
-carbon::Shell* carbon::Shell::create(EditorUI* ui, EditorBridge& bridge) {
-    auto ret = new Shell(ui, bridge);
+carbon::Shell* carbon::Shell::create(EditorUI* ui, EditorBridge& bridge, CarbonEditor& editor) {
+    auto ret = new Shell(ui, bridge, editor);
     if (ret->init()) {
         ret->autorelease();
         return ret;
@@ -77,6 +80,10 @@ bool carbon::Shell::init() {
     m_layerBar = LayerBar::create(m_bridge);
     m_layerBar->setID("layer-bar"_spr);
     this->addChild(m_layerBar, kRailZOrder);
+
+    m_drawer = Drawer::create(m_bridge, m_editor);
+    m_drawer->setID("drawer"_spr);
+    this->addChild(m_drawer, kDrawerZOrder);
 
     m_contextMenu = ContextMenu::create(m_bridge);
     m_contextMenu->setID("context-menu"_spr);
@@ -124,14 +131,21 @@ void carbon::Shell::hideVanillaUI() {
 
 void carbon::Shell::layout(CCSize screen) {
     m_screen = screen;
-    m_canvas = {theme::railWidth, 0.f, screen.width - theme::railWidth, screen.height};
     m_rail->layout(screen);
+    m_drawer->layout(screen, theme::railWidth);
+    this->updateCanvas();
     m_layerBar->layout(m_canvas);
     // Its screen position no longer matches the point it was opened at.
     m_contextMenu->close();
 }
 
-void carbon::Shell::update(float) {
+void carbon::Shell::updateCanvas() {
+    // The drawer covers the bottom of the canvas while it is open.
+    float bottom = m_drawer->coveredHeight();
+    m_canvas = {theme::railWidth, bottom, m_screen.width - theme::railWidth, m_screen.height - bottom};
+}
+
+void carbon::Shell::update(float dt) {
     this->hideVanillaUI();
     m_bridge.removeToolbarStrip();
 
@@ -144,10 +158,13 @@ void carbon::Shell::update(float) {
     m_rail->refresh();
     m_layerBar->refresh();
     m_contextMenu->refresh();
+    m_drawer->refresh(dt);
+    this->updateCanvas();
 }
 
 bool carbon::Shell::contains(CCPoint screenPoint) const {
     return m_rail->boundingBox().containsPoint(screenPoint)
         || m_layerBar->boundingBox().containsPoint(screenPoint)
-        || m_contextMenu->contains(screenPoint);
+        || m_contextMenu->contains(screenPoint)
+        || m_drawer->contains(screenPoint);
 }

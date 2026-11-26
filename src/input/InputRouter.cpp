@@ -4,6 +4,7 @@
 #include "input/HitTest.hpp"
 #include "ui/ContextMenu.hpp"
 #include "ui/LassoOverlay.hpp"
+#include "ui/drawer/Drawer.hpp"
 
 #include <alphalaneous.editor-touch-api/Events.hpp>
 
@@ -21,6 +22,12 @@ namespace {
     // A press that moves further than this, in points, is a drag.
     constexpr float kDragThreshold = 4.f;
 
+    // Paint-place gives vanilla points along the mouse's path at most this fraction of a grid
+    // cell apart, so no cell it crosses is skipped, and at most this many per mouse move.
+    constexpr float kPaintStepPerCell = 0.5f;
+    constexpr float kMinPaintStep = 1.f;  // in level units
+    constexpr int kMaxPaintSteps = 256;
+
     using MouseButton = MouseInputData::Button;
 
     bool shiftHeld() {
@@ -28,8 +35,9 @@ namespace {
     }
 }
 
-carbon::InputRouter::InputRouter(EditorBridge& bridge, HitTest const& hitTest, LassoOverlay* lasso, ContextMenu* menu)
-    : m_bridge(bridge), m_hitTest(hitTest), m_lasso(lasso), m_menu(menu) {
+carbon::InputRouter::InputRouter(
+    EditorBridge& bridge, HitTest const& hitTest, LassoOverlay* lasso, ContextMenu* menu, Drawer* drawer
+) : m_bridge(bridge), m_hitTest(hitTest), m_lasso(lasso), m_menu(menu), m_drawer(drawer) {
     using namespace alpha::editor_touch;
 
     m_listeners.push_back(TouchBegin().listen([this](TouchAction& ret, Touch* touch) {
@@ -54,17 +62,56 @@ carbon::InputRouter::InputRouter(EditorBridge& bridge, HitTest const& hitTest, L
     }, kPriority));
 
     // Geode posts these before the touches they cause, which is what closing the context menu
-    // on any outside press needs. They fire for the whole game, but only act while the menu is open.
+    // on any outside press needs. They fire for the whole game, but only act in the editor.
     m_listeners.push_back(MouseInputEvent().listen([this](MouseInputData& data) {
         return this->onMouseButton(data);
     }, kPriority));
     m_listeners.push_back(MouseMoveEvent().listen([this](int32_t, int32_t) {
-        if (m_menu->isOpen()) m_menu->hover(geode::cocos::getMousePos());
+        this->onMouseMoved();
         return ListenerResult::Propagate;
     }, kPriority));
-    m_listeners.push_back(KeyboardInputEvent(KEY_Escape).listen([this](KeyboardInputData& data) {
-        return this->onEscape(data);
+    m_listeners.push_back(ScrollWheelEvent().listen([this](double, double y) {
+        return this->onScroll(y);
     }, kPriority));
+    // Enter and the arrows only matter while the drawer's search field has focus.
+    for (auto key : {KEY_Enter, KEY_Up, KEY_Down, KEY_Left, KEY_Right}) {
+        m_listeners.push_back(KeyboardInputEvent(key).listen([this](KeyboardInputData& data) {
+            return this->onSearchKey(data);
+        }, kPriority));
+    }
+
+    // Carbon's keybind settings, which GD's keybind menu lists under Mods and in its Editor tab.
+    this->bindKeybind("toggle-drawer", false, [this](Keybind const& keybind) {
+        return this->onToggleDrawer(keybind);
+    });
+    this->bindKeybind("close", false, [this](Keybind const&) {
+        return this->onClose();
+    });
+    this->bindKeybind("save-and-play", false, [this](Keybind const&) {
+        return this->onSaveAndPlay();
+    });
+    this->bindKeybind("previous-layer", true, [this](Keybind const&) {
+        return this->onLayerKey(false);
+    });
+    this->bindKeybind("next-layer", true, [this](Keybind const&) {
+        return this->onLayerKey(true);
+    });
+}
+
+void carbon::InputRouter::bindKeybind(char const* setting, bool repeats, std::function<bool(Keybind const&)> action) {
+    // Whether the action took the current press, shared by the press, its repeats and its release.
+    auto taken = std::make_shared<bool>(false);
+    m_listeners.push_back(KeybindSettingPressedEventV3(Mod::get(), setting).listen(
+        [action = std::move(action), repeats, taken](Keybind const& keybind, bool down, bool repeat, double) {
+            if (!down) {
+                *taken = false;
+                return ListenerResult::Propagate;
+            }
+            if (!repeat) *taken = action(keybind);
+            else if (*taken && repeats) action(keybind);
+            return *taken ? ListenerResult::Stop : ListenerResult::Propagate;
+        }
+    ));
 }
 
 bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
@@ -79,8 +126,8 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
         return ListenerResult::Stop;
     }
 
-    // Carbon's buttons take their own clicks through their menus. A click anywhere else on
-    // Carbon's UI (the rail's background, say) does nothing, in every state.
+    // Carbon's buttons and drawer cells take their own clicks through their menus. A click
+    // anywhere else on Carbon's UI (the rail's background, say) does nothing, in every state.
     if (m_hitTest.isMouseOverCarbonUI()) {
         if (button == MouseButton::Left) {
             this->resetLeft();
@@ -110,7 +157,19 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
             return ListenerResult::Stop;
         }
         case MouseButton::Left: {
-            // Vanilla keeps MB1 outside Edit mode (its Build, Delete and View tabs).
+            // With an object armed, every press places it, on objects too (PLAN.md, spec table).
+            if (m_bridge.armedObjectID() != 0) {
+                this->resetLeft();
+                ret = TouchAction::Swallow;
+                if (m_bridge.beginTouchControls(touch->getOriginalTouch())) {
+                    m_gesture = Gesture::TouchControls;
+                    return ListenerResult::Stop;
+                }
+                this->beginPaint(touch->getLocation());
+                return ListenerResult::Stop;
+            }
+
+            // Vanilla keeps MB1 in its Delete and View modes, which its keybinds still reach.
             if (!m_bridge.isEditMode()) return ListenerResult::Propagate;
 
             this->resetLeft();
@@ -167,6 +226,17 @@ bool carbon::InputRouter::onTouchMoved(Touch* touch) {
             this->updateLasso(point);
             return ListenerResult::Stop;
 
+        case Gesture::Paint:
+            if (!m_paintMoved) {
+                if (point.getDistance(m_start) <= kDragThreshold) return ListenerResult::Stop;
+                m_paintMoved = true;
+            }
+            // Nothing is placed under Carbon's UI, where the player couldn't see it; painting
+            // picks up again where the mouse comes back onto the canvas.
+            if (m_hitTest.isMouseOverCarbonUI()) m_paintLast = point;
+            else this->paintTo(point);
+            return ListenerResult::Stop;
+
         case Gesture::ObjectDrag:
         case Gesture::OverUI:
             return ListenerResult::Stop;
@@ -206,6 +276,11 @@ bool carbon::InputRouter::onTouchEnded(Touch* touch) {
             this->finishLasso(touch->getLocation());
             return ListenerResult::Stop;
 
+        case Gesture::Paint:
+            m_gesture = Gesture::None;
+            m_bridge.endStroke();
+            return ListenerResult::Stop;
+
         case Gesture::ObjectDrag:
         case Gesture::OverUI:
             m_gesture = Gesture::None;
@@ -239,6 +314,18 @@ bool carbon::InputRouter::onMouseButton(MouseInputData& data) {
         // By the release, the touch that press began (if any) has already used the flag.
         if (!press) m_leftClosedMenu = false;
     }
+
+    // Right-clicking an object in the drawer adds it to Favorites or takes it out. It is taken
+    // from the raw press, once, before any touch it would cause.
+    if (press && data.button == MouseButton::Right && !m_leftDown && m_bridge.isFrontmost()) {
+        auto mouse = geode::cocos::getMousePos();
+        if (m_drawer->listContains(mouse)) {
+            m_menu->close();
+            m_drawer->rightClick(mouse);
+            return ListenerResult::Stop;
+        }
+    }
+
     if (!press || !m_menu->isOpen()) return ListenerResult::Propagate;
 
     // Any press outside the menu closes it; a right press then reopens it where it was pressed.
@@ -250,19 +337,138 @@ bool carbon::InputRouter::onMouseButton(MouseInputData& data) {
     return ListenerResult::Propagate;
 }
 
-bool carbon::InputRouter::onEscape(KeyboardInputData& data) {
+void carbon::InputRouter::onMouseMoved() {
+    auto mouse = geode::cocos::getMousePos();
+    if (m_menu->isOpen()) {
+        m_menu->hover(mouse);
+        m_drawer->clearHover();
+        return;
+    }
+    // Behind a popup, nothing of Carbon's lights up.
+    if (m_bridge.isFrontmost()) m_drawer->hover(mouse);
+    else m_drawer->clearHover();
+}
+
+bool carbon::InputRouter::onScroll(double notches) {
+    // Over the drawer the wheel scrolls its list; anywhere else vanilla zooms or scrolls the canvas.
+    if (!m_bridge.isFrontmost()) return ListenerResult::Propagate;
+    bool scrolled = m_drawer->scrollWheel(geode::cocos::getMousePos(), static_cast<float>(notches));
+    return scrolled ? ListenerResult::Stop : ListenerResult::Propagate;
+}
+
+bool carbon::InputRouter::onSearchKey(KeyboardInputData& data) {
     using Action = KeyboardInputData::Action;
-    if (data.action == Action::Press && m_menu->isOpen()) {
+    int key = static_cast<int>(data.key);
+    bool owned = m_ownedKeys.contains(key);
+
+    // Vanilla never saw a press Carbon took, so it sees neither its repeats nor its release.
+    if (data.action == Action::Release) {
+        if (!owned) return ListenerResult::Propagate;
+        m_ownedKeys.erase(key);
+        return ListenerResult::Stop;
+    }
+    if (!m_drawer->isSearchFocused()) return owned ? ListenerResult::Stop : ListenerResult::Propagate;
+
+    bool handled = false;
+    switch (data.key) {
+        // GD hands Enter to the editor even while a text field is typing, so the field's Enter
+        // is taken here. Holding it arms nothing more.
+        case KEY_Enter:
+            if (data.action == Action::Press) m_drawer->armHighlighted();
+            handled = true;
+            break;
+        // The arrows move the highlight through the objects instead of the text cursor.
+        case KEY_Up: handled = m_drawer->moveHighlight(0, -1); break;
+        case KEY_Down: handled = m_drawer->moveHighlight(0, 1); break;
+        case KEY_Left: handled = m_drawer->moveHighlight(-1, 0); break;
+        case KEY_Right: handled = m_drawer->moveHighlight(1, 0); break;
+        default: break;
+    }
+    if (!handled) return owned ? ListenerResult::Stop : ListenerResult::Propagate;
+    m_ownedKeys.insert(key);
+    return ListenerResult::Stop;
+}
+
+bool carbon::InputRouter::editorHasKeyboard() const {
+    return m_bridge.isFrontmost() && !CCIMEDispatcher::sharedDispatcher()->hasDelegate();
+}
+
+bool carbon::InputRouter::onToggleDrawer(Keybind const& keybind) {
+    if (m_drawer->isSearchFocused()) {
+        // A letter or digit types into the search field; any other key (Space by default, which
+        // the field never types) closes the drawer from there.
+        bool types = !keybind.modifiers && (
+            (keybind.key >= KEY_A && keybind.key <= KEY_Z) || (keybind.key >= KEY_Zero && keybind.key <= KEY_Nine)
+        );
+        if (types) return false;
+        m_drawer->close();
+        return true;
+    }
+    // A popup or someone else's text field gets the key, and during a playtest Space jumps.
+    if (!this->editorHasKeyboard() || m_bridge.isPlaytesting()) return false;
+    m_menu->close();
+    m_drawer->toggle();
+    return true;
+}
+
+bool carbon::InputRouter::onClose() {
+    // Closes the innermost thing first: the context menu, then the drawer (clearing its search
+    // before closing it), then the armed object. Only then does vanilla see the key and pause.
+    if (m_menu->isOpen()) {
         m_menu->close();
-        m_escapeOwned = true;
-        return ListenerResult::Stop;
+        return true;
     }
-    // Vanilla never saw that press, so it doesn't see the rest of it either.
-    if (m_escapeOwned) {
-        if (data.action == Action::Release) m_escapeOwned = false;
-        return ListenerResult::Stop;
+    if (!m_drawer->isSearchFocused() && !this->editorHasKeyboard()) return false;
+    if (m_bridge.isPlaytesting()) return false;
+    if (m_drawer->isOpen()) {
+        m_drawer->escape();
+        return true;
     }
-    return ListenerResult::Propagate;
+    if (m_bridge.armedObjectID() != 0) {
+        m_bridge.disarm();
+        return true;
+    }
+    return false;
+}
+
+bool carbon::InputRouter::onSaveAndPlay() {
+    if (!this->editorHasKeyboard() || m_bridge.isPlaytesting()) return false;
+    m_bridge.saveAndPlay();
+    return true;
+}
+
+bool carbon::InputRouter::onLayerKey(bool next) {
+    if (!this->editorHasKeyboard() || m_bridge.isPlaytesting()) return false;
+    m_bridge.press(next ? EditorBridge::VanillaButton::NextLayer : EditorBridge::VanillaButton::PrevLayer);
+    return true;
+}
+
+void carbon::InputRouter::onVanillaAction(int action, bool down) {
+    // The Deselect shortcut deselects (vanilla did that) and also disarms (PLAN.md, spec table).
+    if (down && action == static_cast<int>(GJActionID::DeselectAll) && m_bridge.armedObjectID() != 0) {
+        m_bridge.disarm();
+    }
+}
+
+bool carbon::InputRouter::takeVanillaAction(int action, bool down) {
+    // Group Up and Group Down are vanilla's next and previous layer keys; Carbon's Next layer and
+    // Previous layer keybinds take their place.
+    if (action == static_cast<int>(GJActionID::GroupUp) || action == static_cast<int>(GJActionID::GroupDown)) {
+        return true;
+    }
+
+    // Vanilla's Paste centers what it pastes on the screen; Carbon's pastes at the mouse, as the
+    // context menu does. With the mouse on Carbon's UI (where the paste would hide) or outside
+    // the window, or during a playtest, vanilla's runs.
+    if (action == static_cast<int>(GJActionID::Paste)) {
+        auto mouse = geode::cocos::getMousePos();
+        auto screen = CCDirector::get()->getWinSize();
+        bool inWindow = mouse.x >= 0.f && mouse.y >= 0.f && mouse.x <= screen.width && mouse.y <= screen.height;
+        if (m_bridge.isPlaytesting() || !inWindow || m_hitTest.isMouseOverCarbonUI()) return false;
+        if (down) m_bridge.run(EditorBridge::EditAction::Paste, m_bridge.screenToWorld(mouse));
+        return true;
+    }
+    return false;
 }
 
 void carbon::InputRouter::openContextMenu(CCPoint touchPoint) {
@@ -343,7 +549,39 @@ void carbon::InputRouter::finishLasso(CCPoint touchPoint) {
     m_bridge.selectMany(m_bridge.objectsInRect(this->lassoRect(touchPoint)), shiftHeld());
 }
 
+void carbon::InputRouter::beginPaint(CCPoint touchPoint) {
+    m_gesture = Gesture::Paint;
+    m_start = touchPoint;
+    m_paintLast = touchPoint;
+    m_paintMoved = false;
+    m_bridge.beginStroke();
+    // The press places at once, so a click places one object.
+    m_paintStopped = !m_bridge.placeAt(touchPoint);
+}
+
+void carbon::InputRouter::paintTo(CCPoint touchPoint) {
+    // Disarmed mid-stroke (Esc, the Deselect shortcut): nothing more is placed.
+    if (m_paintStopped || m_bridge.armedObjectID() == 0) return;
+
+    // Vanilla places one object per grid cell, at each point it is given. Points along the path
+    // at most half a cell apart give every cell the mouse crossed its object, however fast it moved.
+    float distance = m_bridge.toWorld(m_paintLast).getDistance(m_bridge.toWorld(touchPoint));
+    float step = std::max(m_bridge.gridSize() * kPaintStepPerCell, kMinPaintStep);
+    int steps = std::clamp(static_cast<int>(std::ceil(distance / step)), 1, kMaxPaintSteps);
+
+    auto from = m_paintLast;
+    m_paintLast = touchPoint;
+    for (int i = 1; i <= steps; ++i) {
+        auto point = from + (touchPoint - from) * (static_cast<float>(i) / static_cast<float>(steps));
+        if (!m_bridge.placeAt(point)) {
+            m_paintStopped = true;
+            return;
+        }
+    }
+}
+
 void carbon::InputRouter::resetLeft() {
     if (m_gesture == Gesture::Lasso) m_lasso->hide();
+    if (m_gesture == Gesture::Paint) m_bridge.endStroke();
     m_gesture = Gesture::None;
 }

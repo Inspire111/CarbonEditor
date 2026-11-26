@@ -65,4 +65,38 @@ namespace carbon::theme {
     constexpr float menuShortcutGap = 10.f;  // least space between a label and its keybind
     constexpr float menuDividerSpace = 3.f;  // height of the gap that holds a divider
     constexpr float menuMinWidth = 60.f;
+
+    // Item drawer, along the bottom of the screen.
+    constexpr float drawerHeight = 110.f;
+    constexpr float drawerSlideDuration = 0.12f;  // seconds to slide in or out
+    constexpr float drawerPadding = 4.f;          // inside the drawer's edges
+    constexpr float drawerRowGap = 3.f;           // between the search row and the sections
+    constexpr float searchWidth = 120.f;
+    constexpr float searchHeight = 11.f;
+    constexpr float searchPaddingX = 3.f;         // text inset inside the search field
+    constexpr float searchIconSize = 5.f;
+    constexpr float sectionHeaderHeight = 11.f;
+    constexpr float sectionGap = 4.f;             // below a section's last row of cells
+    constexpr float chevronSize = 5.f;
+    constexpr float cellSize = 20.f;
+    constexpr float cellGap = 3.f;
+    constexpr float cellIconInset = 1.f;          // between the cell's edge and the object's button
+    constexpr float cellHoverOutline = 0.5f;
+    constexpr float cellArmedOutline = 0.75f;
+    constexpr float cellHighlightOutline = 1.f;  // the arrow keys' highlight
+    constexpr float cellPressedOpacity = 0.3f;    // black over a cell while it is pressed
+    constexpr float favoriteMarkSize = 4.5f;      // the folded corner on a favorite cell
+    constexpr float drawerScrollStep = 2 * (cellSize + cellGap);  // points per wheel notch
+    constexpr float drawerScrollSmoothing = 18.f; // how fast smooth scrolling catches up, per second
+    constexpr float scrollbarWidth = 1.5f;
+    constexpr float scrollbarGap = 1.5f;          // between the sections and the scrollbar
+    constexpr float scrollbarMinLength = 8.f;
+    constexpr float scrollbarOpacity = 0.6f;
+
+    // Tooltips.
+    constexpr float tooltipPadding = 3.f;
+    constexpr float tooltipOffset = 3.f;          // from what it describes
+    constexpr float tooltipLineGap = 1.f;
+    constexpr float tooltipDelay = 0.35f;         // seconds of hovering before the first tooltip shows
+    constexpr float tooltipCooldown = 0.4f;       // after this long away, the delay applies again
 }

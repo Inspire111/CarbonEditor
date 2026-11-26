@@ -24,6 +24,43 @@
 			"name": "Use Carbon Editor",
 			"description": "Turn this off to get the vanilla editor back. It takes effect the next time you open the editor.",
 			"default": true
+		},
+		"toggle-drawer": {
+			"type": "keybind",
+			"name": "Toggle item drawer",
+			"description": "Opens the item drawer with its search field ready, and closes it again. In the search field it closes the drawer too, unless it is a letter or digit the field would type.",
+			"default": "Space",
+			"category": "editor",
+			"allow-in-text-inputs": true
+		},
+		"close": {
+			"type": "keybind",
+			"name": "Close or disarm",
+			"description": "Closes the right-click menu, then the item drawer (clearing its search first), then disarms the armed object. With nothing to close, the editor gets the key, so Escape still pauses.",
+			"default": "Escape",
+			"category": "editor",
+			"allow-in-text-inputs": true
+		},
+		"save-and-play": {
+			"type": "keybind",
+			"name": "Save and play",
+			"description": "Saves the level and opens it in play mode, like the Save and Play button on the left rail.",
+			"default": "Ctrl+Enter",
+			"category": "editor"
+		},
+		"previous-layer": {
+			"type": "keybind",
+			"name": "Previous layer",
+			"description": "Goes to the previous editor layer. It replaces GD's own Group Down keybind, which does nothing while Carbon is on.",
+			"default": "F1",
+			"category": "editor"
+		},
+		"next-layer": {
+			"type": "keybind",
+			"name": "Next layer",
+			"description": "Goes to the next editor layer. It replaces GD's own Group Up keybind, which does nothing while Carbon is on.",
+			"default": "F2",
+			"category": "editor"
 		}
 	},
 	"resources": {

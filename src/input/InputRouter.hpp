@@ -5,35 +5,59 @@
 #include <Geode/Geode.hpp>
 #include <alphalaneous.editor-touch-api/EditorTouch.hpp>
 
+#include <functional>
+#include <unordered_set>
 #include <vector>
 
 namespace carbon {
     class ContextMenu;
+    class Drawer;
     class EditorBridge;
     class HitTest;
     class LassoOverlay;
 
-    // Every editor mouse event goes through here and becomes a gesture (PLAN.md, Architecture
-    // rule 2). It listens to Editor Touch API's events ahead of the API's own listeners, which
-    // hand left clicks to vanilla's touch code, and to Geode's raw mouse and key events for what
-    // the context menu needs.
+    // Every editor mouse and keyboard event goes through here and becomes a gesture (PLAN.md,
+    // Architecture rule 2). It listens to Editor Touch API's events ahead of the API's own
+    // listeners, which hand left clicks to vanilla's touch code, and to Geode's raw mouse, wheel
+    // and key events for what the context menu and the drawer need.
     class InputRouter {
     public:
-        InputRouter(EditorBridge& bridge, HitTest const& hitTest, LassoOverlay* lasso, ContextMenu* menu);
+        InputRouter(EditorBridge& bridge, HitTest const& hitTest, LassoOverlay* lasso, ContextMenu* menu, Drawer* drawer);
 
         // The listeners capture `this`.
         InputRouter(InputRouter const&) = delete;
         InputRouter& operator=(InputRouter const&) = delete;
 
+        // A vanilla editor action from GD's keybinds, after vanilla ran it (EditorUI::handleAction).
+        void onVanillaAction(int action, bool down);
+        // Runs a vanilla editor action Carbon does its own way, before vanilla would. True if
+        // Carbon took it, so vanilla never runs it.
+        bool takeVanillaAction(int action, bool down);
+
     private:
+        // Runs an action when one of Carbon's keybind settings goes down (they show in GD's keybind
+        // menu). The action says whether it took the key; if it did, vanilla sees neither the key
+        // nor its repeats. With `repeats`, holding the key runs the action again.
+        void bindKeybind(char const* setting, bool repeats, std::function<bool(geode::Keybind const&)> action);
+        bool onToggleDrawer(geode::Keybind const& keybind);
+        bool onClose();
+        bool onSaveAndPlay();
+        bool onLayerKey(bool next);
+
         bool onTouchBegin(alpha::editor_touch::TouchAction& ret, alpha::dispatcher::Touch* touch);
         bool onTouchMoved(alpha::dispatcher::Touch* touch);
         bool onTouchEnded(alpha::dispatcher::Touch* touch);
         bool onTouchCancelled(alpha::dispatcher::Touch* touch);
 
-        // Raw mouse and key events, which arrive before the touch events they cause.
+        // Raw mouse, wheel and key events, which arrive before the touch events they cause.
         bool onMouseButton(geode::MouseInputData& data);
-        bool onEscape(geode::KeyboardInputData& data);
+        void onMouseMoved();
+        bool onScroll(double notches);
+        // Enter and the arrow keys in the drawer's search field.
+        bool onSearchKey(geode::KeyboardInputData& data);
+        // Whether a key goes to the editor itself: no popup is open over it, and no text field
+        // (other than the drawer's search) is typing.
+        bool editorHasKeyboard() const;
 
         void click(cocos2d::CCPoint world);
         void pressObject(cocos2d::CCPoint world);
@@ -42,12 +66,15 @@ namespace carbon {
         cocos2d::CCRect lassoRect(cocos2d::CCPoint touchPoint) const;
         void updateLasso(cocos2d::CCPoint touchPoint);
         void finishLasso(cocos2d::CCPoint touchPoint);
+        void beginPaint(cocos2d::CCPoint touchPoint);
+        void paintTo(cocos2d::CCPoint touchPoint);
         void resetLeft();
 
         EditorBridge& m_bridge;
         HitTest const& m_hitTest;
         LassoOverlay* m_lasso;  // child of the EditorUI, which outlives this router
         ContextMenu* m_menu;    // the same
+        Drawer* m_drawer;       // the same
 
         Gesture m_gesture = Gesture::None;
         cocos2d::CCPoint m_start;       // touch point where the left button went down
@@ -56,10 +83,14 @@ namespace carbon {
         bool m_panning = false;
         cocos2d::CCPoint m_panLast;
 
+        cocos2d::CCPoint m_paintLast;  // the touch point painting has reached
+        bool m_paintMoved = false;     // the press moved past the drag threshold
+        bool m_paintStopped = false;   // vanilla showed an alert instead of placing
+
         bool m_leftDown = false;         // the left button is held, wherever it was pressed
         bool m_rightOwned = false;       // Carbon took the current right-button touch
         bool m_leftClosedMenu = false;   // the current left press closed the menu, so it does nothing else
-        bool m_escapeOwned = false;      // Esc closed the menu; its repeats and release stay Carbon's
+        std::unordered_set<int> m_ownedKeys;  // search-field keys whose press Carbon took; their repeats and release are Carbon's too
 
         std::vector<geode::ListenerHandle> m_listeners;
     };

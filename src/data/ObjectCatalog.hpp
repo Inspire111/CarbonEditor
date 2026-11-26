@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace carbon {
@@ -28,9 +29,16 @@ namespace carbon {
         // Every object except the saved ones, each once, in category order.
         std::vector<int> const& objects() const { return m_objects; }
         std::size_t savedCount() const;
+        bool contains(int objectID) const;
+        // The background of the object's build-tab button (EditorBridge::BuildTab), 0 if unknown.
+        int background(int objectID) const;
+
+        // Same categories holding the same objects.
+        bool operator==(ObjectCatalog const& other) const;
 
     private:
         std::vector<Category> m_categories;
         std::vector<int> m_objects;
+        std::unordered_map<int, int> m_backgrounds;  // every object, saved ones too, with 0 for none
     };
 }

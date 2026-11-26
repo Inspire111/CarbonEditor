@@ -28,7 +28,7 @@ namespace {
 }
 
 carbon::CarbonEditor::CarbonEditor(EditorUI* ui) : m_bridge(ui) {
-    m_shell = Shell::create(ui, m_bridge);
+    m_shell = Shell::create(ui, m_bridge, *this);
     ui->addChild(m_shell, kShellZOrder);
 
     m_lasso = LassoOverlay::create();
@@ -36,7 +36,7 @@ carbon::CarbonEditor::CarbonEditor(EditorUI* ui) : m_bridge(ui) {
     ui->addChild(m_lasso, kLassoZOrder);
 
     m_hitTest = std::make_unique<HitTest>(m_shell);
-    m_input = std::make_unique<InputRouter>(m_bridge, *m_hitTest, m_lasso, m_shell->contextMenu());
+    m_input = std::make_unique<InputRouter>(m_bridge, *m_hitTest, m_lasso, m_shell->contextMenu(), m_shell->drawer());
 }
 
 carbon::CarbonEditor::~CarbonEditor() = default;
@@ -69,20 +69,23 @@ void carbon::CarbonEditor::buildCatalog() {
         m_catalog.objects().size(), tabs, m_catalog.savedCount(), readTime,
         m_index.namedCount(), namesSource, indexTime
     );
-    this->logSampleSearches();
 }
 
-void carbon::CarbonEditor::logSampleSearches() {
-    // Phase 4's in-game check: until the drawer (Phase 5) shows search results, the log does.
-    for (std::string_view query : {"move", "movetrig", "trigger", "color", "901"}) {
-        auto matches = this->search(query);
-        std::string best;
-        for (std::size_t i = 0; i < std::min<std::size_t>(matches.size(), 3); ++i) {
-            if (i > 0) best += ", ";
-            best += fmt::format("{} ({})", names::displayName(matches[i].objectID), matches[i].objectID);
-        }
-        log::info("Search \"{}\": {} matches. Best: {}", query, matches.size(), best.empty() ? "none" : best);
-    }
+void carbon::CarbonEditor::onVanillaAction(int action, bool down) {
+    m_input->onVanillaAction(action, down);
+}
+
+bool carbon::CarbonEditor::takeVanillaAction(int action, bool down) {
+    return m_input->takeVanillaAction(action, down);
+}
+
+bool carbon::CarbonEditor::refreshCatalog() {
+    ObjectCatalog fresh(m_bridge.buildTabs());
+    if (fresh == m_catalog) return false;
+    bool objectsChanged = fresh.objects() != m_catalog.objects();
+    m_catalog = std::move(fresh);
+    if (objectsChanged) m_index.build(m_catalog);
+    return true;
 }
 
 std::vector<carbon::SearchIndex::Match> carbon::CarbonEditor::search(std::string_view query) {
@@ -112,5 +115,16 @@ class $modify(CarbonEditorUI, EditorUI) {
 
     void onCarbonEditorReady(float) {
         if (m_fields->carbon) m_fields->carbon->onEditorReady();
+    }
+
+    // GD's keybinds reach the editor as actions. Vanilla runs them, except the few Carbon's own
+    // keybinds replace, and Carbon follows some of them.
+    bool handleAction(int action, bool down, double timestamp) {
+        auto carbon = m_fields->carbon.get();
+        // Reported as handled, so GD doesn't try the key some other way.
+        if (carbon && carbon->takeVanillaAction(action, down)) return true;
+        bool handled = EditorUI::handleAction(action, down, timestamp);
+        if (carbon) carbon->onVanillaAction(action, down);
+        return handled;
     }
 };

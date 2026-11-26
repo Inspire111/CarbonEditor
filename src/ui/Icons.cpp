@@ -143,6 +143,14 @@ void carbon::drawIcon(CCDrawNode* node, Icon icon, CCPoint center, float size, c
         case Icon::ChevronRight:
             pen.polyline({{-0.25f, 0.6f}, {0.3f, 0.f}, {-0.25f, -0.6f}}, 1.2f);
             break;
+        case Icon::ChevronDown:
+            pen.polyline({{-0.6f, 0.25f}, {0.f, -0.3f}, {0.6f, 0.25f}}, 1.2f);
+            break;
+        case Icon::Search:
+            // A magnifier: a ring with a handle to the bottom right.
+            pen.ring(-0.15f, 0.15f, 0.5f);
+            pen.line(0.21f, -0.21f, 0.7f, -0.7f, 1.4f);
+            break;
         case Icon::Lock:
             drawPadlock(pen, false);
             break;

@@ -29,14 +29,22 @@ namespace carbon {
         void onEditorReady();
 
         ObjectCatalog const& catalog() const { return m_catalog; }
+        // Reads vanilla's build tabs again (saving an object changes the custom tab). True if the
+        // catalog changed; the search index is rebuilt when its objects did.
+        bool refreshCatalog();
         // Catalog objects matching a search, best first. Rebuilds the index first if new object
         // names arrived since it was built (on the first launch they download while the editor
         // may already be open).
         std::vector<SearchIndex::Match> search(std::string_view query);
 
+        // A vanilla editor action from GD's keybinds, after vanilla ran it.
+        void onVanillaAction(int action, bool down);
+        // Runs a vanilla editor action Carbon does its own way. True if Carbon took it, so vanilla
+        // never runs it.
+        bool takeVanillaAction(int action, bool down);
+
     private:
         void buildCatalog();
-        void logSampleSearches();
 
         EditorBridge m_bridge;
         Shell* m_shell;         // child of the EditorUI

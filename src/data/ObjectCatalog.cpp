@@ -31,6 +31,12 @@ namespace {
 
 carbon::ObjectCatalog::ObjectCatalog(std::vector<EditorBridge::BuildTab> const& tabs) {
     for (auto const& tab : tabs) {
+        // An object in more than one tab keeps the background of its first button.
+        for (std::size_t i = 0; i < tab.objectIDs.size(); ++i) {
+            int background = i < tab.backgrounds.size() ? tab.backgrounds[i] : 0;
+            m_backgrounds.emplace(tab.objectIDs[i], background);
+        }
+
         Category category;
         category.tab = tab.index;
         category.saved = tab.saved;
@@ -70,4 +76,23 @@ std::size_t carbon::ObjectCatalog::savedCount() const {
         if (category.saved) count += category.objectIDs.size();
     }
     return count;
+}
+
+bool carbon::ObjectCatalog::contains(int objectID) const {
+    return m_backgrounds.contains(objectID);
+}
+
+int carbon::ObjectCatalog::background(int objectID) const {
+    auto it = m_backgrounds.find(objectID);
+    return it == m_backgrounds.end() ? 0 : it->second;
+}
+
+bool carbon::ObjectCatalog::operator==(ObjectCatalog const& other) const {
+    if (m_categories.size() != other.m_categories.size()) return false;
+    for (std::size_t i = 0; i < m_categories.size(); ++i) {
+        auto const& a = m_categories[i];
+        auto const& b = other.m_categories[i];
+        if (a.key != b.key || a.saved != b.saved || a.objectIDs != b.objectIDs) return false;
+    }
+    return true;
 }

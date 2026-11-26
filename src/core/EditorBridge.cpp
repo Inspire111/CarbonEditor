@@ -3,13 +3,23 @@
 #include <alphalaneous.editor-touch-api/API.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 using namespace geode::prelude;
 
 namespace {
     // Vanilla's m_selectedMode values (confirmed in Phase 0): 1 delete, 2 build, 3 edit, 4 view.
+    constexpr int kBuildMode = 2;
     constexpr int kEditMode = 3;
+
+    // How many undo steps vanilla keeps (LevelEditorLayer::addToUndoList), by its larger-undo option.
+    constexpr unsigned kUndoLimit = 200;
+    constexpr unsigned kLargeUndoLimit = 1000;
+
+    // getCreateBtn draws an object's button over GJ_button_0<bg>.png, for bg 1 to 6. Most use 4.
+    constexpr int kButtonBackgrounds = 6;
+    constexpr int kDefaultButtonBackground = 4;
 
     // EditorSFXManager actions vanilla plays for the same selections, and for its Paste.
     constexpr int kSelectSound = 121;
@@ -44,9 +54,43 @@ namespace {
     void playSound(int action) {
         EditorSFXManager::sharedState()->playAction(action);
     }
+
+    // The textures of the six button backgrounds, by bg - 1. Vanilla loaded them building its tabs.
+    std::array<CCTexture2D*, kButtonBackgrounds> buttonBackgroundTextures() {
+        std::array<CCTexture2D*, kButtonBackgrounds> textures{};
+        auto cache = CCTextureCache::sharedTextureCache();
+        for (int bg = 1; bg <= kButtonBackgrounds; ++bg) {
+            textures[bg - 1] = cache->addImage(fmt::format("GJ_button_0{}.png", bg).c_str(), false);
+        }
+        return textures;
+    }
+
+    // The bg a build-tab button was made with, read back from its background's texture, since it
+    // varies inside a tab. 0 if it isn't one of the six.
+    int buttonBackground(CreateMenuItem* button, std::array<CCTexture2D*, kButtonBackgrounds> const& textures) {
+        auto sprite = typeinfo_cast<ButtonSprite*>(button->getNormalImage());
+        if (!sprite || !sprite->m_BGSprite || !sprite->m_BGSprite->_scale9Image) return 0;
+        auto texture = sprite->m_BGSprite->_scale9Image->getTexture();
+        for (int bg = 1; bg <= kButtonBackgrounds; ++bg) {
+            if (texture && texture == textures[bg - 1]) return bg;
+        }
+        return 0;
+    }
+
+    // Takes a button vanilla just made back out of the list its maker filed it in, so vanilla
+    // never walks Carbon's copies. It was added last.
+    void unlist(CCArray* list, CCObject* button) {
+        if (!list || !button) return;
+        if (list->lastObject() == button) list->removeLastObject();
+        else list->removeObject(button);
+    }
 }
 
 carbon::EditorBridge::EditorBridge(EditorUI* ui) : m_ui(ui) {}
+
+carbon::EditorBridge::~EditorBridge() {
+    CC_SAFE_RELEASE(m_strokeMarker);
+}
 
 CCPoint carbon::EditorBridge::toWorld(CCPoint touchPoint) const {
     return m_ui->m_editorLayer->m_objectLayer->convertToNodeSpace(touchPoint);
@@ -66,6 +110,21 @@ CCPoint carbon::EditorBridge::toScreen(CCPoint worldPoint) const {
     float sinA = std::sin(radians);
     auto offset = point - pivot;
     return {pivot.x + offset.x * cosA - offset.y * sinA, pivot.y + offset.x * sinA + offset.y * cosA};
+}
+
+CCPoint carbon::EditorBridge::screenToWorld(CCPoint screenPoint) const {
+    // The reverse of toScreen: rotate into Editor Touch API's touch space, then into the level.
+    float angle = m_ui->m_editorLayer->m_gameState.m_cameraAngle;
+    if (angle != 0.f) {
+        auto size = CCDirector::get()->getWinSize();
+        CCPoint pivot{size.width / 2.f, size.height / 2.f};
+        float radians = CC_DEGREES_TO_RADIANS(angle);
+        float cosA = std::cos(radians);
+        float sinA = std::sin(radians);
+        auto offset = screenPoint - pivot;
+        screenPoint = CCPoint{pivot.x + offset.x * cosA - offset.y * sinA, pivot.y + offset.x * sinA + offset.y * cosA};
+    }
+    return this->toWorld(screenPoint);
 }
 
 bool carbon::EditorBridge::isSelectable(GameObject* object) const {
@@ -298,6 +357,131 @@ bool carbon::EditorBridge::beginTouchControls(CCTouch* touch) {
     return alpha::editor_touch::handleTouchControlsBegin(touch);
 }
 
+int carbon::EditorBridge::armedObjectID() const {
+    return m_ui->m_selectedMode == kBuildMode ? m_ui->m_selectedObjectIndex : 0;
+}
+
+void carbon::EditorBridge::arm(int objectID) {
+    if (objectID == 0) return this->disarm();
+    // Proven in Phase 0. toggleMode leaves the build object alone, so it is set afterwards.
+    if (m_ui->m_selectedMode != kBuildMode) m_ui->toggleMode(m_ui->m_buildModeBtn);
+    m_ui->m_selectedObjectIndex = objectID;
+}
+
+void carbon::EditorBridge::disarm() {
+    this->enterEditMode();
+}
+
+void carbon::EditorBridge::beginStroke() {
+    // A stroke whose touch never ended (cancelled) is finished first.
+    this->endStroke();
+    auto undo = m_ui->m_editorLayer->m_undoObjects;
+    m_strokeMarker = undo->count() > 0 ? undo->lastObject() : nullptr;
+    CC_SAFE_RETAIN(m_strokeMarker);
+    m_strokeActive = true;
+}
+
+bool carbon::EditorBridge::placeAt(CCPoint touchPoint) {
+    // Vanilla's tap in Build mode: onCreate places the build object at the grid cell, unless the
+    // same object is already there, and shows an alert when it can't (a locked layer, the object
+    // limit). Alerts add themselves to the running scene.
+    auto scene = CCDirector::get()->getRunningScene();
+    unsigned children = scene ? scene->getChildrenCount() : 0;
+    m_ui->clickOnPosition(touchPoint);
+    return !scene || scene->getChildrenCount() == children;
+}
+
+void carbon::EditorBridge::endStroke() {
+    if (!m_strokeActive) return;
+    m_strokeActive = false;
+    auto marker = m_strokeMarker;
+    m_strokeMarker = nullptr;
+    this->mergeStrokeUndo(marker);
+    CC_SAFE_RELEASE(marker);
+}
+
+void carbon::EditorBridge::mergeStrokeUndo(CCObject* marker) {
+    // Each placement records a New step with the object, after a Select step when something was
+    // selected (onCreate), so a stroke would take many undos to take back. Its steps become one
+    // Paste step holding every placed object, as vanilla's Paste records: undo removes them all.
+    auto layer = m_ui->m_editorLayer;
+    auto undo = layer->m_undoObjects;
+    unsigned count = undo->count();
+    unsigned start = 0;
+    if (marker) {
+        auto index = undo->indexOfObject(marker);
+        if (index == CC_INVALID_INDEX) {
+            // A full list drops its oldest steps, so every step left is from this stroke. Otherwise
+            // something else took the marker away (an undo during the stroke): leave the list alone.
+            unsigned limit = layer->m_increaseMaxUndoRedo ? kLargeUndoLimit : kUndoLimit;
+            if (count < limit) return;
+        }
+        else {
+            start = index + 1;
+        }
+    }
+    if (start >= count) return;
+
+    auto placed = CCArray::create();
+    for (unsigned i = start; i < count; ++i) {
+        auto step = static_cast<UndoObject*>(undo->objectAtIndex(i));
+        if (step->m_command == UndoCommand::New && step->m_objectCopy && step->m_objectCopy->m_object) {
+            placed->addObject(step->m_objectCopy->m_object);
+        }
+        // Anything but placing and its selection steps means something else happened: leave it.
+        else if (step->m_command != UndoCommand::Select) {
+            return;
+        }
+    }
+
+    // A lone placement step is already one step.
+    if (count - start == 1 && placed->count() == 1) return;
+
+    while (undo->count() > start) {
+        undo->removeLastObject();
+    }
+    // A stroke that placed nothing (every cell taken) leaves no step at all.
+    if (placed->count() > 0) {
+        layer->addToUndoList(UndoObject::createWithArray(placed, UndoCommand::Paste), false);
+    }
+}
+
+float carbon::EditorBridge::gridSize() const {
+    return m_ui->m_gridSize;
+}
+
+CCNode* carbon::EditorBridge::createObjectIcon(int objectID, int background) const {
+    // Made by the functions vanilla makes its own build-tab buttons with, so icons match vanilla.
+    CreateMenuItem* button = nullptr;
+    if (objectID < 0) {
+        auto text = GameManager::sharedState()->stringForCustomObject(objectID);
+        if (text.empty()) return nullptr;
+        button = m_ui->menuItemFromObjectString(text, objectID);
+        unlist(m_ui->m_customObjectButtonArray, button);
+    }
+    else {
+        button = m_ui->getCreateBtn(objectID, background > 0 ? background : kDefaultButtonBackground);
+        unlist(m_ui->m_createButtonArray, button);
+    }
+    if (!button) return nullptr;
+
+    // The button itself goes away at the end of the frame; its picture stays.
+    auto icon = button->getNormalImage();
+    if (!icon) return nullptr;
+    icon->retain();
+    icon->removeFromParentAndCleanup(false);
+    icon->autorelease();
+    return icon;
+}
+
+bool carbon::EditorBridge::isFrontmost() const {
+    // GD sends keys only to the newest keyboard handler, and every popup adds one.
+    auto handlers = CCKeyboardDispatcher::get()->m_pHandlers;
+    if (!handlers || handlers->count() == 0) return false;
+    auto top = static_cast<CCKeyboardHandler*>(handlers->lastObject());
+    return top && top->m_pDelegate == static_cast<CCKeyboardDelegate*>(m_ui);
+}
+
 bool carbon::EditorBridge::isEditMode() const {
     return m_ui->m_selectedMode == kEditMode;
 }
@@ -416,6 +600,7 @@ std::vector<carbon::EditorBridge::BuildTab> carbon::EditorBridge::buildTabs() co
     // The custom tab's own buttons (new, delete, move up, move down) are CreateMenuItems too, and
     // vanilla never sets their m_objectID, so it holds garbage. They are skipped by identity.
     auto controls = m_ui->m_customTabControls;
+    auto backgrounds = buttonBackgroundTextures();
 
     for (auto bar : CCArrayExt<EditButtonBar*>(m_ui->m_createButtonBars)) {
         if (!bar || !bar->m_buttonArray) continue;
@@ -430,7 +615,10 @@ std::vector<carbon::EditorBridge::BuildTab> carbon::EditorBridge::buildTabs() co
             // Objects have positive IDs. Saved objects have negative ones: their keys in
             // GameManager's m_customObjectDict.
             int id = button->m_objectID;
-            if (tab.saved ? id < 0 : id > 0) tab.objectIDs.push_back(id);
+            if (tab.saved ? id < 0 : id > 0) {
+                tab.objectIDs.push_back(id);
+                tab.backgrounds.push_back(tab.saved ? 0 : buttonBackground(button, backgrounds));
+            }
         }
         tabs.push_back(std::move(tab));
     }

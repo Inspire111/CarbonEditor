@@ -5,7 +5,9 @@
 #include <unordered_set>
 
 namespace carbon {
+    class CarbonEditor;
     class ContextMenu;
+    class Drawer;
     class EditorBridge;
     class LayerBar;
     class LeftRail;
@@ -15,7 +17,7 @@ namespace carbon {
     // UI around the canvas.
     class Shell : public cocos2d::CCNode {
     public:
-        static Shell* create(EditorUI* ui, EditorBridge& bridge);
+        static Shell* create(EditorUI* ui, EditorBridge& bridge, CarbonEditor& editor);
 
         // The screen area not covered by Carbon's UI, in points.
         cocos2d::CCRect canvasRect() const { return m_canvas; }
@@ -23,9 +25,10 @@ namespace carbon {
         bool contains(cocos2d::CCPoint screenPoint) const;
 
         ContextMenu* contextMenu() const { return m_contextMenu; }
+        Drawer* drawer() const { return m_drawer; }
 
     private:
-        Shell(EditorUI* ui, EditorBridge& bridge);
+        Shell(EditorUI* ui, EditorBridge& bridge, CarbonEditor& editor);
         bool init() override;
         void update(float dt) override;
 
@@ -34,13 +37,16 @@ namespace carbon {
         void hideVanillaUI();
         bool shouldHide(cocos2d::CCNode* node) const;
         void layout(cocos2d::CCSize screen);
+        void updateCanvas();
 
         EditorUI* m_ui;
         EditorBridge& m_bridge;
+        CarbonEditor& m_editor;
         cocos2d::CCNode* m_vanillaUI = nullptr;
         LeftRail* m_rail = nullptr;
         LayerBar* m_layerBar = nullptr;
         ContextMenu* m_contextMenu = nullptr;
+        Drawer* m_drawer = nullptr;
         cocos2d::CCSize m_screen;
         cocos2d::CCRect m_canvas;
         std::unordered_set<cocos2d::CCNode*> m_reportedNodes;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +36,11 @@ namespace carbon {
         // finds Color Trigger before Colored Square), then the catalog's order. A query without
         // letters or digits matches nothing.
         std::vector<Match> search(std::string_view query) const;
+
+        // How well a drawer section's title matches a query, by the same rules: the whole title,
+        // its start, or the start of a later word. Never its middle, or a one-letter query would
+        // bring in most sections. Nothing when it doesn't match.
+        static std::optional<Tier> matchTitle(std::string_view title, std::string_view query);
 
         std::size_t size() const { return m_entries.size(); }
         std::size_t namedCount() const;

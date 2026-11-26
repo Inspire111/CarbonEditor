@@ -17,6 +17,8 @@ namespace carbon {
         Toggle,
         ChevronLeft,
         ChevronRight,
+        ChevronDown,
+        Search,
         Lock,
         Unlock,
         Layers,

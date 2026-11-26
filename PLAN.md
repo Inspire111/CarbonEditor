@@ -138,8 +138,8 @@ carbon-editor/
 - **Right** hit-tests objects, selects the top one if it is not already selected, and opens `ContextMenu` at the cursor; over empty space it opens the Paste-only menu.
 - **Left** enters `PendingClick`. Moving more than 4 screen points turns it into `PaintPlace` (armed), `Lasso` (started on empty space) or a no-op drag (started on an object). Releasing without moving applies the click rules from the spec table.
 - Vanilla touch behavior Carbon must cancel is cancelled through Editor Touch API events: `MoveCamera` (MB1 panning), `SelectSwipeRectangle` and `HandleSwipeSelection` (replaced by Carbon's lasso), `BeginFreeMove` (no dragging objects in the MVP). Carbon picks and cycles stacked objects itself (Phase 1 notes), so `GetSelectableObject` is not used.
-- **Keyboard:** a `KeyboardInputEvent` listener takes Space before vanilla sees it. A hook on `EditorUI::handleAction` drops the vanilla actions that conflict with a mode-less editor: `Spacebar` (20069), `CreateMode`/`EditMode`/`DeleteMode`/`ViewMode` (20027–20030), `Swipe` (20051) and `FreeMove` (20050). `DeselectAll` (20006) passes through and also disarms the drawer item.
-- **Text fields:** while the drawer search has focus, Carbon keybinds stay silent because Geode keybind settings default to `allow-in-text-inputs: false`; Space and Esc are still read by the drawer itself.
+- **Keyboard:** Carbon's keys are Geode keybind settings (Space opens the drawer); their handlers stop a key when Carbon acts on it, so vanilla never sees it. A hook on `EditorUI::handleAction` drops the vanilla actions that conflict with a mode-less editor: `Spacebar` (20069), `CreateMode`/`EditMode`/`DeleteMode`/`ViewMode` (20027–20030), `Swipe` (20051) and `FreeMove` (20050), plus `GroupUp`/`GroupDown` (20063/20064), which Carbon's layer keybinds replace. `DeselectAll` (20006) passes through and also disarms the drawer item. (Phase 5 built the keybind settings, the layer filter and `DeselectAll`; the rest of the filter is Phase 7's.)
+- **Text fields:** while the drawer search has focus, Carbon keybinds stay silent because Geode keybind settings default to `allow-in-text-inputs: false`. Toggle drawer and Close or disarm allow text inputs, so they still work there; Enter and the arrows are read by the drawer itself.
 
 ## Visual design
 
@@ -345,6 +345,42 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 - Favorites survive a game restart.
 - Scrolling the full catalog stays at the game's frame rate.
 
+**Status: done (26 Nov 2026).** Every check above passed in game. The first build worked except that right-clicking a cell didn't add it to Favorites; the second fixed that and added arrow keys, section search and keybind settings, and all of it passed. Making every cell on the first open took 88–136 ms for 3,933 cells, so cells are still all made at once (step 4). Two later changes (closing the drawer disarms, Ctrl+V pastes at the mouse; the last notes below) also passed in game.
+
+**Implementation notes (26 Nov 2026):**
+
+- Carbon doesn't store what is armed; it reads it from vanilla. An object is armed while vanilla is in Build mode, and the armed object is vanilla's `m_selectedObjectIndex`. Arming calls `toggleMode(m_buildModeBtn)`, then sets the index (Phase 0's spike); disarming returns to Edit mode. If a keybind changes vanilla's mode or build object, the drawer follows on the next frame.
+- Paint-place doesn't force vanilla's swipe on (step 7). Read from the 2.2091 binary: vanilla's build swipe calls `clickOnPosition` once per mouse sample, so a fast drag skips cells, and each placement records its own undo step (`New`, after a `Select` step when something was selected, from `onCreate`). Instead, Carbon owns the press:
+  - It places at once where the button went down.
+  - As the mouse moves, it calls `clickOnPosition` at points at most half a grid cell apart along the path, so every cell crossed gets an object. `onCreateObject` skips a cell that already holds the same object.
+  - When the button comes up, the stroke's steps become one `Paste` step holding every placed object (the kind vanilla's Paste records), so one undo takes the stroke back. A stroke that placed nothing leaves no step.
+- Placing runs vanilla's own click placement, so grid snapping, sounds, selecting the placed object (and copying a selected object's values onto one of the same kind) stay vanilla. When vanilla shows an alert instead of placing (locked layer, object limit), the stroke stops, so it doesn't open one per cell. Nothing is placed while the mouse is over Carbon's UI. A click on a visible vanilla rotate, scale or transform control still goes to the control.
+- Space toggles the drawer only when the editor has the keyboard: no popup is open over it (GD sends keys only to the newest handler in `CCKeyboardDispatcher::m_pHandlers`), no other text field is typing, and no playtest is running, since Space jumps there. In the search field Space closes the drawer. The field accepts only letters and digits, so Space never types (search ignores everything else anyway).
+- While the search field has focus, Geode sends keys to the field instead of the editor, except Esc and Enter, so typing never fires editor shortcuts. Carbon takes Enter there: it arms the best match. This is an addition to the plan.
+- Esc closes the innermost thing first: the context menu, then the drawer (clearing a search before closing), then the armed object. Only then does vanilla see it and pause. This is Phase 7's Esc order, done here because arming arrived in this phase.
+- The Deselect shortcut disarms through a hook on `EditorUI::handleAction`, after vanilla's `DeselectAll` runs.
+- The drawer is a clipped list in one `CCMenu`, with only the cells in view visible. The wheel over the drawer scrolls it smoothly (Geode's `ScrollWheelEvent`, routed by InputRouter) instead of zooming the canvas. Alpha's UI Pack's `AdvancedScrollLayer` isn't used, because it reads the wheel through its own mouse delegate, outside InputRouter and alongside the editor's own wheel zoom.
+- Icons come from `getCreateBtn(id, bg)`, or `menuItemFromObjectString` for saved objects, which `getCreateBtn` can't make. Only the button's picture is kept. Both functions also file the new button in a list vanilla walks (`m_createButtonArray`, `m_customObjectButtonArray`), so Carbon takes its copies back out. `bg` is read from vanilla's own button for the object: `buildTabs` compares its background texture with `GJ_button_01.png` to `GJ_button_06.png`, so no hook is needed.
+- Opening the drawer re-reads the catalog and remakes only the sections that changed, usually Saved.
+- With a query, sections are ordered by their best match (ties keep the usual order, Favorites first), matches are best first inside each, and sections without matches are hidden. Saved objects have no names, so Saved never matches. Headers don't collapse while searching.
+- Collapsed sections last for the editor session, as in the plan's state. Favorites are kept under `favorites` in the mod's saved values and saved on every change.
+- Tooltips appear after 0.35 s on a cell, then at once while moving between cells. They show the name, the ID and the right-click hint; saved objects show "Saved object".
+- The first open logs how long making every cell took ("Drawer: made N object cells ..."), which settles step 4.
+- Phase 4's sample searches are gone from the log.
+
+Added after the first in-game test (requested then):
+
+- Right-clicking a cell is taken from Geode's raw `MouseInputEvent` press, then stopped there. The first build waited for the right click to arrive as an editor touch, and it never toggled a favorite.
+- Arrow keys in the search field move a highlight through the objects (a white outline). The first Down or Right lands on the first object shown, Left and Right run on through the rows, Up and Down keep the column, and Up from the top row goes back to the field. The list scrolls to keep the highlight in view, its tooltip shows at once, and Enter arms it. Without a highlight, Enter arms the first object shown while searching. The arrows no longer move the text cursor in the field.
+- A query that names a section (its title or key: "triggers", "deco", "3d", "saved", "fav") shows the whole section, ahead of the sections matched by object names. Titles match whole, by their start, or by a later word's start, never in the middle, so one letter doesn't bring in most sections. This also makes saved objects searchable as a group.
+- Carbon's keys are now Geode keybind settings (`mod.json`, category `editor`), which GD's own keybind menu lists in its Mods tab and its Editor tab: Toggle item drawer (Space), Close or disarm (Escape), Save and play (Ctrl+Enter, Phase 7's step 1 pulled forward), Previous layer (F1) and Next layer (F2). A setting's handler stops the key when Carbon acts, so vanilla never sees it. Toggle and Close also work in the search field (`allow-in-text-inputs`), except that a toggle key the field would type (a plain letter or digit) types instead. Enter and the arrows in the search field stay fixed keys.
+- Previous and Next layer replace vanilla's Group Down and Group Up keybinds (actions 20064 and 20063, the arrow keys by default), as asked: the `handleAction` hook drops those two actions and reports them handled.
+
+Added after the second in-game test (requested then):
+
+- An object is armed only while the drawer is open. Dismissing the drawer (its keybind, or Close or disarm once the search is empty) disarms too, so building ends without a separate key. Enter in the search field arms and leaves the drawer open. When a playtest starts, the drawer steps aside without disarming and comes back when the playtest stops.
+- Ctrl+V (vanilla's Paste keybind, whatever it is bound to) pastes centered on the mouse, through the same paste as the context menu, so it records one undo step. With the mouse on Carbon's UI or outside the window, or during a playtest, vanilla's own Paste runs, centered on the screen.
+
 ### Phase 6 — Right settings panel (MVP)
 
 1. The panel shows the current selection. With nothing selected it shows the level name and object count.
@@ -359,8 +395,8 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 
 ### Phase 7 — Hardening and release
 
-1. Shortcuts: add Carbon's `keybind` settings (category `editor`): Toggle drawer (Space), Save and Play (Ctrl+Enter). Filter vanilla actions in `handleAction` as described in Architecture.
-2. Esc order: close context menu, then drawer, then disarm, then vanilla pause.
+1. Shortcuts: add Carbon's `keybind` settings (category `editor`): Toggle drawer (Space), Save and Play (Ctrl+Enter). Filter vanilla actions in `handleAction` as described in Architecture. *(Phase 5 added the keybind settings, with Close or disarm and the two layer keybinds; the filter list is left.)*
+2. Esc order: close context menu, then drawer, then disarm, then vanilla pause. *(Done in Phase 5.)*
 3. Test with GD's 2.2091 editor windows (Find Object, Grid Settings, Move Step, Editor Commands; all `EditorWindowPopup` subclasses) open: they must stay on top of Carbon UI and receive their clicks.
 4. Optional: list tabs from Editor Tab API's `getAllTabs()` as extra drawer sections so other mods' tabs are not lost.
 5. Write `about.md` with the controls table and add a logo. Carbon stays a personal mod (see Overview), so there is no Geode Index submission.
