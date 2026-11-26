@@ -284,6 +284,21 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 
 **Done when:** every item works on one object and on a multi-selection, the empty-space menu pastes, and pasting lands centered on the cursor.
 
+**Status: done (26 Nov 2026).** Every check above passed in game, and the Geode log of the test session showed no Carbon warnings or errors.
+
+**Implementation notes (26 Nov 2026):**
+
+- Paste at cursor copies vanilla's own Paste (read from the 2.2091 binary): sound 111, `pasteObjects(clipboard, false, false)`, the build-stats note, then `repositionObjectsToCenter(objects, getGridSnappedPos(worldPoint), false)`. Vanilla passes `false`, and the flag has no effect on Windows; `repositionObjectsToCenter` moves each object by the point minus `getGroupCenter`.
+- `pasteObjects` already selects the pasted objects and records the paste as one undo step, so Carbon doesn't select them again (that would add a second undo step).
+- Every other item calls vanilla's handler (`onDeselectAll`, `onGoToLayer`, `onCopy`, `onDuplicate`, `onCopyState`, `onPasteState`, `onPasteColor`), so sounds and undo stay vanilla. Vanilla's edit buttons are never disabled, only dimmed, so Carbon greys rows by the rules the handlers check: a selection for most items, the clipboard for Paste, exactly one object for Copy Values, and a copied state (`LevelEditorLayer::m_copyStateObject`) for Paste State and Paste Color.
+- `onCopyState` reads only `m_selectedObject`. When the one selected object sits in `m_selectedObjects` instead, the bridge moves it to `m_selectedObject` first, which changes neither the selection nor undo.
+- Keybinds come from GD's keybind manager (`chordsForAction`, first keyboard chord), shown with Geode's `Keybind::toString`.
+- Right-clicking any object of the selection keeps the selection; any other object is selected first. Right clicks do nothing while the left button is held.
+- Closing uses Geode's raw `MouseInputEvent`, which arrives before the touch it causes. Any press outside the menu closes it, a left press that closes it does nothing else, and a right press reopens it where it was pressed. Esc closes it and vanilla never sees that key press. It also closes when the selection changes (checked every frame), when a playtest starts and when the window is resized.
+- The menu opens down and to the right of the cursor, flips at the screen edges, and its `CCMenu` takes touches ahead of the rail and layer bar, so rows that overlap them still work.
+- Hover highlight is fed by InputRouter from `MouseMoveEvent`, so the menu reads no raw input.
+- After testing, the rail's link and unlink buttons got a short accent pulse on click (`IconButton::setPulseOnClick`), since linking shows nothing on the rail itself.
+
 ### Phase 4 — Object catalog and names
 
 1. `ObjectCatalog` reads `EditorUI::m_createButtonBars` after `init`. Each `EditButtonBar` holds `CreateMenuItem`s with `m_objectID`; each bar becomes a category named after its build tab (block, outline, slope, hazard, 3d, portal, monster, pixel, collectible, icon, deco, sawblade, trigger, custom). The custom bar becomes the Saved section. Check this with Editor Tab API installed too, since it rebuilds the tab bars (Phase 0 findings).

@@ -2,6 +2,7 @@
 
 #include "core/EditorBridge.hpp"
 #include "input/HitTest.hpp"
+#include "ui/ContextMenu.hpp"
 #include "ui/LassoOverlay.hpp"
 
 #include <alphalaneous.editor-touch-api/Events.hpp>
@@ -27,8 +28,8 @@ namespace {
     }
 }
 
-carbon::InputRouter::InputRouter(EditorBridge& bridge, HitTest const& hitTest, LassoOverlay* lasso)
-    : m_bridge(bridge), m_hitTest(hitTest), m_lasso(lasso) {
+carbon::InputRouter::InputRouter(EditorBridge& bridge, HitTest const& hitTest, LassoOverlay* lasso, ContextMenu* menu)
+    : m_bridge(bridge), m_hitTest(hitTest), m_lasso(lasso), m_menu(menu) {
     using namespace alpha::editor_touch;
 
     m_listeners.push_back(TouchBegin().listen([this](TouchAction& ret, Touch* touch) {
@@ -51,16 +52,41 @@ carbon::InputRouter::InputRouter(EditorBridge& bridge, HitTest const& hitTest, L
         m_bridge.suppressCameraDrag(touch);
         return ListenerResult::Stop;
     }, kPriority));
+
+    // Geode posts these before the touches they cause, which is what closing the context menu
+    // on any outside press needs. They fire for the whole game, but only act while the menu is open.
+    m_listeners.push_back(MouseInputEvent().listen([this](MouseInputData& data) {
+        return this->onMouseButton(data);
+    }, kPriority));
+    m_listeners.push_back(MouseMoveEvent().listen([this](int32_t, int32_t) {
+        if (m_menu->isOpen()) m_menu->hover(geode::cocos::getMousePos());
+        return ListenerResult::Propagate;
+    }, kPriority));
+    m_listeners.push_back(KeyboardInputEvent(KEY_Escape).listen([this](KeyboardInputData& data) {
+        return this->onEscape(data);
+    }, kPriority));
 }
 
 bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
+    auto button = touch->getButton();
+
+    // The left press that closed the context menu does nothing else.
+    if (button == MouseButton::Left && m_leftClosedMenu) {
+        m_leftClosedMenu = false;
+        this->resetLeft();
+        m_gesture = Gesture::OverUI;
+        ret = TouchAction::Swallow;
+        return ListenerResult::Stop;
+    }
+
     // Carbon's buttons take their own clicks through their menus. A click anywhere else on
     // Carbon's UI (the rail's background, say) does nothing, in every state.
     if (m_hitTest.isMouseOverCarbonUI()) {
-        if (touch->getButton() == MouseButton::Left) {
+        if (button == MouseButton::Left) {
             this->resetLeft();
             m_gesture = Gesture::OverUI;
         }
+        if (button == MouseButton::Right) m_rightOwned = true;
         ret = TouchAction::Swallow;
         return ListenerResult::Stop;
     }
@@ -68,11 +94,19 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
     // During a playtest every click goes to vanilla, so the player still jumps.
     if (m_bridge.isPlaytesting()) return ListenerResult::Propagate;
 
-    switch (touch->getButton()) {
+    switch (button) {
         case MouseButton::Middle: {
             m_panning = true;
             m_panLast = touch->getLocation();
             ret = TouchAction::Swallow;
+            return ListenerResult::Stop;
+        }
+        case MouseButton::Right: {
+            m_rightOwned = true;
+            ret = TouchAction::Swallow;
+            // While the left button is held (dragging a marquee, pressing a menu row), a right
+            // click does nothing.
+            if (!m_leftDown) this->openContextMenu(touch->getLocation());
             return ListenerResult::Stop;
         }
         case MouseButton::Left: {
@@ -101,6 +135,9 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
 bool carbon::InputRouter::onTouchMoved(Touch* touch) {
     auto point = touch->getLocation();
 
+    if (touch->getButton() == MouseButton::Right) {
+        return m_rightOwned ? ListenerResult::Stop : ListenerResult::Propagate;
+    }
     if (touch->getButton() == MouseButton::Middle) {
         if (!m_panning) return ListenerResult::Propagate;
         m_bridge.pan(point - m_panLast);
@@ -138,6 +175,11 @@ bool carbon::InputRouter::onTouchMoved(Touch* touch) {
 }
 
 bool carbon::InputRouter::onTouchEnded(Touch* touch) {
+    if (touch->getButton() == MouseButton::Right) {
+        if (!m_rightOwned) return ListenerResult::Propagate;
+        m_rightOwned = false;
+        return ListenerResult::Stop;
+    }
     if (touch->getButton() == MouseButton::Middle) {
         if (!m_panning) return ListenerResult::Propagate;
         m_panning = false;
@@ -173,6 +215,11 @@ bool carbon::InputRouter::onTouchEnded(Touch* touch) {
 }
 
 bool carbon::InputRouter::onTouchCancelled(Touch* touch) {
+    if (touch->getButton() == MouseButton::Right) {
+        if (!m_rightOwned) return ListenerResult::Propagate;
+        m_rightOwned = false;
+        return ListenerResult::Stop;
+    }
     if (touch->getButton() == MouseButton::Middle) {
         if (!m_panning) return ListenerResult::Propagate;
         m_panning = false;
@@ -183,6 +230,53 @@ bool carbon::InputRouter::onTouchCancelled(Touch* touch) {
     bool vanillaOwnsIt = m_gesture == Gesture::None || m_gesture == Gesture::TouchControls;
     this->resetLeft();
     return vanillaOwnsIt ? ListenerResult::Propagate : ListenerResult::Stop;
+}
+
+bool carbon::InputRouter::onMouseButton(MouseInputData& data) {
+    bool press = data.action == MouseInputData::Action::Press;
+    if (data.button == MouseButton::Left) {
+        m_leftDown = press;
+        // By the release, the touch that press began (if any) has already used the flag.
+        if (!press) m_leftClosedMenu = false;
+    }
+    if (!press || !m_menu->isOpen()) return ListenerResult::Propagate;
+
+    // Any press outside the menu closes it; a right press then reopens it where it was pressed.
+    // While a row is held down, other buttons leave the menu alone.
+    if (m_menu->contains(geode::cocos::getMousePos())) return ListenerResult::Propagate;
+    if (data.button != MouseButton::Left && m_leftDown) return ListenerResult::Propagate;
+    m_menu->close();
+    if (data.button == MouseButton::Left) m_leftClosedMenu = true;
+    return ListenerResult::Propagate;
+}
+
+bool carbon::InputRouter::onEscape(KeyboardInputData& data) {
+    using Action = KeyboardInputData::Action;
+    if (data.action == Action::Press && m_menu->isOpen()) {
+        m_menu->close();
+        m_escapeOwned = true;
+        return ListenerResult::Stop;
+    }
+    // Vanilla never saw that press, so it doesn't see the rest of it either.
+    if (m_escapeOwned) {
+        if (data.action == Action::Release) m_escapeOwned = false;
+        return ListenerResult::Stop;
+    }
+    return ListenerResult::Propagate;
+}
+
+void carbon::InputRouter::openContextMenu(CCPoint touchPoint) {
+    auto world = m_bridge.toWorld(touchPoint);
+    auto stack = m_bridge.objectsAt(world);
+    // Right-clicking the selection keeps it; right-clicking any other object selects it first.
+    if (!stack.empty() && !this->anySelected(stack)) m_bridge.selectOnly(stack.front());
+    m_menu->open(geode::cocos::getMousePos(), world, !stack.empty());
+}
+
+bool carbon::InputRouter::anySelected(std::vector<GameObject*> const& stack) const {
+    return std::any_of(stack.begin(), stack.end(), [this](GameObject* object) {
+        return m_bridge.isSelected(object);
+    });
 }
 
 void carbon::InputRouter::click(CCPoint world) {
@@ -214,10 +308,7 @@ void carbon::InputRouter::pressObject(CCPoint world) {
     // Dragging from an object moves nothing. It keeps the selection when the drag starts on a
     // selected object, so a later move tool can drag it, and otherwise selects as a click would.
     auto stack = m_bridge.objectsAt(world);
-    bool onSelected = std::any_of(stack.begin(), stack.end(), [this](GameObject* object) {
-        return m_bridge.isSelected(object);
-    });
-    if (onSelected) return;
+    if (this->anySelected(stack)) return;
 
     if (shiftHeld()) {
         m_bridge.toggle(stack.front());

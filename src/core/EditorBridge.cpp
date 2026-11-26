@@ -11,9 +11,10 @@ namespace {
     // Vanilla's m_selectedMode values (confirmed in Phase 0): 1 delete, 2 build, 3 edit, 4 view.
     constexpr int kEditMode = 3;
 
-    // EditorSFXManager actions vanilla plays for the same selections.
+    // EditorSFXManager actions vanilla plays for the same selections, and for its Paste.
     constexpr int kSelectSound = 121;
     constexpr int kSwipeSelectSound = 122;
+    constexpr int kPasteSound = 111;
 
     // Vanilla treats an MB1 drag as a camera drag once it has moved this many points.
     constexpr float kCameraDragThreshold = 20.f;
@@ -176,6 +177,103 @@ void carbon::EditorBridge::deselectAll() {
     m_ui->createUndoSelectObject(false);
     m_ui->deselectAll();
     this->refreshAfterSelectionChange();
+}
+
+carbon::EditorBridge::SelectionStamp carbon::EditorBridge::selectionStamp() const {
+    auto selected = m_ui->m_selectedObjects;
+    unsigned count = selected->count();
+    return {
+        m_ui->m_selectedObject,
+        count,
+        count > 0 ? static_cast<GameObject*>(selected->objectAtIndex(0)) : nullptr,
+        count > 0 ? static_cast<GameObject*>(selected->lastObject()) : nullptr,
+    };
+}
+
+bool carbon::EditorBridge::canRun(EditAction action) const {
+    switch (action) {
+        case EditAction::Paste:
+            return !GameManager::sharedState()->m_editorClipboard.empty();
+        // Vanilla copies the values of one object only.
+        case EditAction::CopyValues:
+            return this->soleSelection() != nullptr;
+        case EditAction::PasteState:
+        case EditAction::PasteColor:
+            return this->hasSelection() && m_ui->m_editorLayer->m_copyStateObject;
+        case EditAction::Deselect:
+        case EditAction::GoToLayer:
+        case EditAction::Copy:
+        case EditAction::Duplicate:
+            return this->hasSelection();
+    }
+    return false;
+}
+
+void carbon::EditorBridge::run(EditAction action, CCPoint worldPoint) {
+    if (!this->canRun(action)) return;
+
+    switch (action) {
+        case EditAction::Deselect: m_ui->onDeselectAll(nullptr); break;
+        case EditAction::GoToLayer: m_ui->onGoToLayer(nullptr); break;
+        case EditAction::Copy: m_ui->onCopy(nullptr); break;
+        case EditAction::Paste: this->pasteAt(worldPoint); break;
+        case EditAction::Duplicate: m_ui->onDuplicate(nullptr); break;
+        case EditAction::CopyValues:
+            this->storeSoleSelectionAsSingle();
+            m_ui->onCopyState(nullptr);
+            break;
+        case EditAction::PasteState: m_ui->onPasteState(nullptr); break;
+        case EditAction::PasteColor: m_ui->onPasteColor(nullptr); break;
+    }
+    this->refreshAfterSelectionChange();
+}
+
+void carbon::EditorBridge::pasteAt(CCPoint worldPoint) {
+    // Vanilla's Paste (onPaste, doPasteObjects) centers the pasted objects on the grid-snapped
+    // screen center; this centers them on the given point instead. pasteObjects records the
+    // paste as one undo step and selects the pasted objects, so there is nothing else to do.
+    std::string clipboard = GameManager::sharedState()->m_editorClipboard;
+    if (clipboard.empty()) return;
+
+    playSound(kPasteSound);
+    auto objects = m_ui->pasteObjects(clipboard, false, false);
+    m_ui->m_editorLayer->m_buildStats.noteAction();
+    if (objects && objects->count() > 0) {
+        m_ui->repositionObjectsToCenter(objects, m_ui->getGridSnappedPos(worldPoint), false);
+    }
+}
+
+void carbon::EditorBridge::storeSoleSelectionAsSingle() {
+    // Vanilla's single-object handlers (Copy Values) read m_selectedObject, which is empty when
+    // the only selected object sits in m_selectedObjects. Store it the way they expect. The
+    // selection itself doesn't change, so this records no undo step.
+    if (m_ui->m_selectedObject) return;
+    auto object = this->soleSelection();
+    if (!object) return;
+    m_ui->deselectAll();
+    m_ui->selectObject(object, false);
+}
+
+std::string carbon::EditorBridge::shortcutFor(EditAction action) const {
+    GJActionID id = GJActionID::Paste;
+    switch (action) {
+        case EditAction::Deselect: id = GJActionID::DeselectAll; break;
+        case EditAction::GoToLayer: id = GJActionID::GoToLayer; break;
+        case EditAction::Copy: id = GJActionID::Copy; break;
+        case EditAction::Paste: id = GJActionID::Paste; break;
+        case EditAction::Duplicate: id = GJActionID::Duplicate; break;
+        case EditAction::CopyValues: id = GJActionID::CopyValues; break;
+        case EditAction::PasteState: id = GJActionID::PasteState; break;
+        case EditAction::PasteColor: id = GJActionID::PasteColor; break;
+    }
+
+    auto keybinds = GJKeybindManager::sharedState();
+    if (!keybinds) return "";
+    for (int chord : keybinds->chordsForAction(static_cast<int>(id))) {
+        if (GJKeybindManager::isControllerChord(chord)) continue;
+        return Keybind::fromVanillaChord(chord).toString();
+    }
+    return "";
 }
 
 void carbon::EditorBridge::pan(CCPoint delta) {

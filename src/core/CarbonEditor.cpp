@@ -26,7 +26,7 @@ carbon::CarbonEditor::CarbonEditor(EditorUI* ui) : m_bridge(ui) {
     ui->addChild(m_lasso, kLassoZOrder);
 
     m_hitTest = std::make_unique<HitTest>(m_shell);
-    m_input = std::make_unique<InputRouter>(m_bridge, *m_hitTest, m_lasso);
+    m_input = std::make_unique<InputRouter>(m_bridge, *m_hitTest, m_lasso, m_shell->contextMenu());
 }
 
 carbon::CarbonEditor::~CarbonEditor() = default;

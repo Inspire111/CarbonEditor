@@ -4,6 +4,15 @@
 
 using namespace geode::prelude;
 
+namespace {
+    ccColor3B mix(ccColor3B from, ccColor3B to, float t) {
+        auto channel = [t](GLubyte a, GLubyte b) {
+            return static_cast<GLubyte>(a + (b - a) * t + 0.5f);
+        };
+        return {channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b)};
+    }
+}
+
 carbon::IconButton* carbon::IconButton::create(Icon icon, float size, std::function<void()> onClick) {
     auto ret = new IconButton();
     if (ret->init(icon, size, std::move(onClick))) {
@@ -44,7 +53,14 @@ void carbon::IconButton::redraw() {
         drawRoundedRect(m_drawing, bounds, theme::cornerRadius, theme::toColor4F(m_activeColor, theme::accentSoftOpacity));
     }
 
+    // Eased so the flash is bright at first and settles quickly.
+    float pulse = m_bEnabled && !m_bSelected ? m_pulse * m_pulse : 0.f;
+    if (pulse > 0.f) {
+        drawRoundedRect(m_drawing, bounds, theme::cornerRadius, theme::toColor4F(theme::accent, theme::pulseOpacity * pulse));
+    }
+
     auto color = !m_bEnabled ? theme::textDisabled : m_active ? m_activeColor : theme::textPrimary;
+    if (pulse > 0.f) color = mix(color, theme::accent, pulse);
     drawIcon(m_drawing, m_icon, {m_size / 2.f, m_size / 2.f}, theme::iconSize, theme::toColor4F(color));
 }
 
@@ -82,5 +98,17 @@ void carbon::IconButton::unselected() {
 }
 
 void carbon::IconButton::activate() {
-    if (m_bEnabled && m_onClick) m_onClick();
+    if (!m_bEnabled || !m_onClick) return;
+    m_onClick();
+    if (m_pulseOnClick) {
+        m_pulse = 1.f;
+        this->scheduleUpdate();
+        this->redraw();
+    }
+}
+
+void carbon::IconButton::update(float dt) {
+    m_pulse = std::max(0.f, m_pulse - dt / theme::pulseDuration);
+    if (m_pulse == 0.f) this->unscheduleUpdate();
+    this->redraw();
 }

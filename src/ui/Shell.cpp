@@ -2,6 +2,7 @@
 
 #include "core/EditorBridge.hpp"
 #include "core/Theme.hpp"
+#include "ui/ContextMenu.hpp"
 #include "ui/LayerBar.hpp"
 #include "ui/LeftRail.hpp"
 
@@ -41,8 +42,10 @@ namespace {
     constexpr std::string_view kTabBarSuffix = "-tab-bar";
     constexpr std::string_view kCarbonPrefix = GEODE_MOD_ID "/";
 
-    // Above vanilla's canvas overlays, below Carbon's marquee.
+    // Above vanilla's canvas overlays, below Carbon's marquee. The context menu opens over
+    // everything else of Carbon's.
     constexpr int kRailZOrder = 50;
+    constexpr int kContextMenuZOrder = 60;
 }
 
 carbon::Shell::Shell(EditorUI* ui, EditorBridge& bridge) : m_ui(ui), m_bridge(bridge) {}
@@ -74,6 +77,10 @@ bool carbon::Shell::init() {
     m_layerBar = LayerBar::create(m_bridge);
     m_layerBar->setID("layer-bar"_spr);
     this->addChild(m_layerBar, kRailZOrder);
+
+    m_contextMenu = ContextMenu::create(m_bridge);
+    m_contextMenu->setID("context-menu"_spr);
+    this->addChild(m_contextMenu, kContextMenuZOrder);
 
     // Vanilla's UI is hidden from the first frame on, once every mod's EditorUI::init hook has run.
     this->layout(CCDirector::get()->getWinSize());
@@ -120,6 +127,8 @@ void carbon::Shell::layout(CCSize screen) {
     m_canvas = {theme::railWidth, 0.f, screen.width - theme::railWidth, screen.height};
     m_rail->layout(screen);
     m_layerBar->layout(m_canvas);
+    // Its screen position no longer matches the point it was opened at.
+    m_contextMenu->close();
 }
 
 void carbon::Shell::update(float) {
@@ -134,9 +143,11 @@ void carbon::Shell::update(float) {
 
     m_rail->refresh();
     m_layerBar->refresh();
+    m_contextMenu->refresh();
 }
 
 bool carbon::Shell::contains(CCPoint screenPoint) const {
     return m_rail->boundingBox().containsPoint(screenPoint)
-        || m_layerBar->boundingBox().containsPoint(screenPoint);
+        || m_layerBar->boundingBox().containsPoint(screenPoint)
+        || m_contextMenu->contains(screenPoint);
 }

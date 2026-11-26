@@ -33,6 +33,35 @@ namespace carbon {
         void selectMany(std::vector<GameObject*> const& objects, bool additive);
         void deselectAll();
 
+        // Identifies the current selection cheaply, to notice when it changes.
+        struct SelectionStamp {
+            GameObject* single = nullptr;
+            unsigned count = 0;
+            GameObject* first = nullptr;
+            GameObject* last = nullptr;
+            bool operator==(SelectionStamp const&) const = default;
+        };
+        SelectionStamp selectionStamp() const;
+
+        // The edit actions the context menu offers. Each runs vanilla's own handler, so undo,
+        // sounds and GD's own rules stay vanilla.
+        enum class EditAction {
+            Deselect,
+            GoToLayer,
+            Copy,
+            Paste,
+            Duplicate,
+            CopyValues,
+            PasteState,
+            PasteColor,
+        };
+        // Whether the action would do anything now, by the rules vanilla's handlers check.
+        bool canRun(EditAction action) const;
+        // worldPoint is only used by Paste, which centers the pasted objects there.
+        void run(EditAction action, cocos2d::CCPoint worldPoint);
+        // The action's first keyboard keybind in GD's keybind settings, or "" if it has none.
+        std::string shortcutFor(EditAction action) const;
+
         // Camera
         void pan(cocos2d::CCPoint delta);
         // Called instead of vanilla's MB1 camera drag (see the .cpp).
@@ -85,6 +114,8 @@ namespace carbon {
         bool isSelectable(GameObject* object) const;
         bool hasSelection() const;
         void refreshAfterSelectionChange();
+        void pasteAt(cocos2d::CCPoint worldPoint);
+        void storeSoleSelectionAsSingle();
 
         EditorUI* m_ui;
     };

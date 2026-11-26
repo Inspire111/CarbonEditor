@@ -5,6 +5,7 @@
 #include <unordered_set>
 
 namespace carbon {
+    class ContextMenu;
     class EditorBridge;
     class LayerBar;
     class LeftRail;
@@ -20,6 +21,8 @@ namespace carbon {
         cocos2d::CCRect canvasRect() const { return m_canvas; }
         // Whether a screen point (in points, not rotated with the camera) is on Carbon's UI.
         bool contains(cocos2d::CCPoint screenPoint) const;
+
+        ContextMenu* contextMenu() const { return m_contextMenu; }
 
     private:
         Shell(EditorUI* ui, EditorBridge& bridge);
@@ -37,6 +40,7 @@ namespace carbon {
         cocos2d::CCNode* m_vanillaUI = nullptr;
         LeftRail* m_rail = nullptr;
         LayerBar* m_layerBar = nullptr;
+        ContextMenu* m_contextMenu = nullptr;
         cocos2d::CCSize m_screen;
         cocos2d::CCRect m_canvas;
         std::unordered_set<cocos2d::CCNode*> m_reportedNodes;

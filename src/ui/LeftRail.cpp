@@ -47,6 +47,9 @@ bool carbon::LeftRail::init() {
 
     m_link = this->addButton(Icon::Link, [&bridge] { bridge.press(VanillaButton::Link); });
     m_unlink = this->addButton(Icon::Unlink, [&bridge] { bridge.press(VanillaButton::Unlink); });
+    // Linking changes nothing visible on the rail, so these two flash to confirm the click.
+    m_link->setPulseOnClick(true);
+    m_unlink->setPulseOnClick(true);
     m_enableLink = this->addButton(Icon::Toggle, [&bridge] { bridge.press(VanillaButton::EnableLink); });
 
     for (int i = 0; i < 2; ++i) {

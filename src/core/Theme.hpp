@@ -20,6 +20,8 @@ namespace carbon::theme {
     constexpr ccColor3B textDisabled{0x5A, 0x5A, 0x5A};
     constexpr ccColor3B accent{0xE8, 0x82, 0x3A};
     constexpr float accentSoftOpacity = 0.18f;  // accentSoft is accent at this opacity
+    constexpr float pulseOpacity = 0.45f;       // accent fill at the start of a click pulse
+    constexpr float pulseDuration = 0.35f;      // seconds for a click pulse to fade out
     constexpr ccColor3B danger{0xD2, 0x55, 0x4C};
     constexpr ccColor3B success{0x5D, 0xB8, 0x72};
 
@@ -55,4 +57,12 @@ namespace carbon::theme {
     constexpr float layerBarButton = 14.f;
     constexpr float layerBarLabelWidth = 22.f;
     constexpr float layerBarPadding = 1.f;
+
+    constexpr float menuRowHeight = 11.f;
+    constexpr float menuPaddingX = 4.f;      // text inset from the menu's left and right edges
+    constexpr float menuPaddingY = 1.5f;     // above the first row and below the last
+    constexpr float menuRowInset = 1.f;      // hover highlight inset from the menu's edges
+    constexpr float menuShortcutGap = 10.f;  // least space between a label and its keybind
+    constexpr float menuDividerSpace = 3.f;  // height of the gap that holds a divider
+    constexpr float menuMinWidth = 60.f;
 }
