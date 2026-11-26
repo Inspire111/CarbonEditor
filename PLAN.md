@@ -228,7 +228,7 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 - Undo, redo, delete, rotate, flip and keyboard nudge still work through GD's own keybinds.
 - With `enabled` off, the vanilla editor behaves exactly as without the mod.
 
-**Status: done (26 Nov 2026).** Every check above passed in game, and the Geode log showed no Carbon warnings. After testing, Tab + click was replaced by clicking the selected object again (see below). That version builds but hasn't been tried in game yet.
+**Status: done (26 Nov 2026).** Every check above passed in game, and the Geode log showed no Carbon warnings. After testing, Tab + click was replaced by clicking the selected object again (see below), which also passed in game.
 
 **Implementation notes (26 Nov 2026):**
 
