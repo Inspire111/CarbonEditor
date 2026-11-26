@@ -1,0 +1,458 @@
+# Carbon Editor — Implementation Plan
+
+Nov 26, 2026 · Martin Hagnery
+
+> Converted from `Carbon Editor - Implementation Plan.pdf`. The layout wireframe and palette swatches in the PDF are images and are not reproduced here; everything else is.
+
+## Overview
+
+Carbon Editor is a Windows-only Geode mod that replaces Geometry Dash's mobile-first level editor UI with a mode-less, keyboard-and-mouse editor inspired by desktop creative tools such as DaVinci Resolve and Blender.
+
+**Targets:** Geode v6.0.0, Geometry Dash 2.2091, Windows only. Other platforms are declared unsupported in `mod.json`.
+
+**Principle:** hide vanilla UI, never delete it. GD keeps pointers to its own buttons, so Carbon draws on top and calls the same underlying functions.
+
+**MVP scope:** new mouse behavior, stripped UI, item drawer with search, right-click menu, right-side settings panel. Selection tools, view tools and object moving with sliders come after the MVP.
+
+**How to use this doc with Claude Code:** it is referenced from `CLAUDE.md`. Build one phase at a time and do not start the next phase until the current one passes its acceptance checks. Before using any GD function or member, confirm its signature in the `geode-sdk/bindings` files for 2.2091; this plan names functions, but the bindings are the authority.
+
+## Spec and resolved decisions
+
+The editor has no modes: whether a drawer item is armed decides what the left mouse button does. Rows marked *assumed* fill gaps in the design doc and can be changed.
+
+| Input | Nothing armed | Item armed in drawer |
+|---|---|---|
+| MMB drag | Pan the canvas | Pan the canvas |
+| Mouse wheel | Vanilla scroll and zoom (unchanged) | Same |
+| MB1 click on object | Select it, replacing the selection | Place the armed object at the grid cell (*assumed:* placing wins over selecting) |
+| MB1 click on empty space | Deselect all | Place the armed object |
+| Shift + MB1 click | Toggle that object in or out of the selection | Place (Shift has no extra meaning while armed) |
+| MB1 drag from empty space | Lasso select | Paint-place: one object per grid cell crossed |
+| Shift + MB1 drag from empty space | Lasso that adds to the selection | Same as MB1 drag |
+| MB1 drag starting on an object | Select that object only, no lasso, no move | Paint-place |
+| Tab + MB1 click | Cycle through the objects stacked under the cursor | Cycle as when nothing is armed; never places (*assumed*) |
+| Right click on object | Context menu; the object is selected first if it was not | Same |
+| Right click on empty space | Menu with only Paste, pasting at the cursor | Same |
+| Space | Open the drawer and focus its search | Close the drawer (Space never types into search) |
+| Deselect shortcut | Deselect all | Deselect all and disarm the item |
+| Esc | Close the drawer or menu that is open | Disarm the item |
+
+**Context menu order:** Deselect, Go To Layer · Copy, Paste, Duplicate · Copy Values, Paste State, Paste Color. Paste lands at the cursor position where the menu was opened. On empty space the menu holds only Paste.
+
+**UI that stays:** music playback, playtest (with its stop and pause states), link controls (link, unlink, enable link), layer controls (prev, next, layer label, lock), plus the settings and pause buttons shown in the mockup.
+
+**UI added:** a Save and Play button that saves and opens the real level (not a playtest), the item drawer, and the right-side settings panel. Selection tools and view tools are reserved slots, not built in the MVP.
+
+**Decisions taken in this plan:**
+
+- **Shortcuts:** delete, undo, redo, rotate, flip and keyboard nudge stay as GD 2.2091's own editor actions, which players already rebind in GD's keybind menu. Carbon adds only its own actions (drawer toggle, cycle modifier, Save and Play) as Geode keybind settings.
+- **Keyboard nudge stays on.** The doc says objects cannot be moved in the MVP; that is read as "no new move UI", not "disable vanilla nudge". A setting can turn it off.
+- **Space is taken from vanilla.** In 2.2091, Space is the `Spacebar` action that acts as a swipe modifier; Carbon consumes it for the drawer.
+- **Escape hatch:** a setting "Use Carbon Editor" (default on), read when the editor opens. When off, every Carbon hook is disabled and the vanilla editor runs untouched.
+- **Layout from the mockup:** a left icon rail, layer controls at the top right of the canvas, a full-height right panel, and a drawer that spans the full width under the canvas. Colors and type follow the palette section below.
+
+## Dependencies and ecosystem
+
+Carbon needs three mods as hard dependencies (Node IDs, Editor Touch API, Alpha's UI Pack); everything else is either a reference to learn from or a mod to declare incompatible. Versions are the latest on the Geode index for GD 2.2091 as of this doc.
+
+| Mod or library | Version | What Carbon uses it for | How |
+|---|---|---|---|
+| Geode SDK | 6.0.0 | Hooks, `MouseInputEvent` (left, right, middle), `MouseMoveEvent`, `ScrollWheelEvent`, `KeyboardInputEvent`, `keybind` settings, `geode::Label`, the rewritten `TextInput`, `ScrollLayer`, `NineSlice`, `Toggler`, `WindowResizeEvent` | Required |
+| Node IDs | 1.24.0-beta.1 | Stable IDs for every vanilla editor node Carbon hides or keeps (`playtest-menu`, `link-menu`, `layer-menu`, `editor-buttons-menu`, and so on) | Required dependency |
+| Editor Touch API | 1.0.0-beta.4 | Vanilla editor touch logic split into about 30 events (`GetSelectableObject`, `MoveCamera`, `SelectSwipeRectangle`, `BeginFreeMove`…) plus a `TouchBegin` event that reports which mouse button was pressed | Required dependency; the base of Phase 1 |
+| Alpha's UI Pack | 1.5.0-beta.2 | `TouchDelegate` with right, middle and hover events; `AdvancedScrollLayer` with inertia; `AdvancedScrollBar` | Required (Editor Touch API needs it); used for drawer and panel scrolling and tooltips |
+| Editor Tab API | 3.0.0-beta.5 | `getAllTabs()` to show other mods' build tabs as drawer sections | Optional, Phase 7 only; not the base of the UI |
+| GDObjectNames | data version 4 | `objects.csv`: 3,986 object ID → name rows, the same data Tinker's search uses | Download at runtime and cache; do not bundle (no license file) unless Alphalaneous agrees |
+| Tinker | 1.2.0-beta.9 | Reference for object search, context menus, Alt-to-cycle picker, place preview, input handling | Read only, GPL-3; declare incompatible |
+| Silly API | 3.0.0 | Per-trigger metadata (which inputs each trigger has: group, color, item…) | Optional reference for the panel, GPL-3 |
+| DevTools | 1.15.0 | Inspect the editor node tree while building | Development only |
+| Lasso Select | 1.1.0 | Reference for drawing and resolving a lasso | Read only; declare incompatible (same input) |
+| Smooth Editor Panning | 1.0.3 | Reference for velocity panning | Read only |
+| Editor Hotbar | 1.1.6 | Reference for a favorites strip | Read only; test for conflicts |
+| RobTop's Editor Guide | April 2025, 200 pages | The official description of every trigger's properties | Source of truth when designing each panel section; predates 2.209, so check new fields in game |
+
+**Not needed:** Custom Keybinds only supports GD 2.2081, and 2.2091 already has its own rebindable keybind manager (`GJKeybindManager`). BetterEdit is not on the index for 2.2091 yet; add it to incompatibilities when it returns.
+
+**Licensing:** Tinker and Silly API are GPL-3. Carbon is licensed GPL-3 (see Open questions), so their code may be reused as long as the original copyright notices stay in the copied files. Editor Touch API, Alpha's UI Pack and GDObjectNames have no license file, so depend on them as mods and never vendor their code or data.
+
+**Fallback if Editor Touch API breaks:** hook `EditorUI::ccTouchBegan/Moved/Ended/Cancelled` directly and read the mouse button from Geode's `MouseInputEvent`. Keep all input logic behind one `InputRouter` class (see Architecture) so this swap touches one file.
+
+## Architecture
+
+Carbon keeps GD's own editor logic running underneath and replaces only what the player sees and how input is routed. Three rules hold the codebase together:
+
+1. **One bridge to vanilla.** Only `EditorBridge` calls `EditorUI` or `LevelEditorLayer` functions. When a signature changes in a GD update, one file changes.
+2. **One input router.** Every mouse and keyboard event goes through `InputRouter`, which decides the gesture. UI widgets never read raw input.
+3. **Hidden modes, not removed modes.** Vanilla stays in Edit mode (`m_selectedMode == 3`) while nothing is armed, and switches to Build mode (`2`) with `m_selectedObjectIndex` set to the armed object while something is armed. Vanilla placement, snapping, smart blocks and undo keep working. Both mode numbers are confirmed by Editor Touch API and Tinker source; confirm Delete and View before relying on them.
+
+Input flow: `InputRouter` decides, `EditorBridge` talks to vanilla. Middle-click pans in every state, and a right click opens the context menu, which counts as Carbon UI.
+
+### Project layout
+
+```
+carbon-editor/
+  mod.json                 // id, gd: { win: "2.2091" }, geode: "6.0.0", dependencies, incompatibilities, settings
+  CMakeLists.txt
+  about.md  changelog.md  logo.png
+  resources/               // icon PNGs, UI font (TTF, converted by Geode)
+  src/
+    main.cpp               // $on_mod(Loaded): keybind listeners, object-name download
+    core/
+      CarbonEditor.*       // per-editor root object, created in EditorUI::init, owns everything below
+      EditorBridge.*       // the only caller of vanilla editor functions
+      Settings.hpp         // typed getters for mod settings
+      Theme.hpp            // palette, sizes, font names as constexpr
+    input/
+      InputRouter.*        // Editor Touch API events + Geode mouse/keyboard events -> gestures
+      Gesture.hpp          // None, PendingClick, Pan, Lasso, PaintPlace, Cycle
+      HitTest.*            // isOverCarbonUI(point), objectsAt(point)
+      Shortcuts.*          // Carbon keybind settings + EditorUI::handleAction filter
+    ui/
+      Shell.*              // hides vanilla nodes, lays out rail/drawer/panel, owns the canvas rect
+      LeftRail.*  LayerBar.*  ContextMenu.*  LassoOverlay.*
+      drawer/              // Drawer, DrawerSection, ObjectGrid, SearchField
+      panel/               // Panel, PanelSection, PropertyBridge, sections/*
+      widgets/             // IconButton, NumberField, Checkbox, Collapsible, Tooltip
+    data/
+      ObjectCatalog.*      // object IDs per category, read from vanilla create bars
+      ObjectNames.*        // GDObjectNames download + cache + lookup
+      Favorites.*          // favorite object IDs in saved values
+```
+
+### State
+
+`CarbonEditor` holds a small state struct; every UI node reads from it and nothing else stores the same fact twice.
+
+- `armedObjectID` (0 = nothing armed)
+- `drawerOpen`, `searchQuery`, `collapsedSections`
+- `gesture` and its start point in screen space
+- `canvasRect`: the screen area not covered by rail, panel or drawer, recomputed on resize (`WindowResizeEvent`) and on drawer open or close
+
+### Input pipeline
+
+- Mouse arrives through Editor Touch API's `TouchBegin` / `TouchMoved` / `TouchEnded` with the button attached. `InputRouter` first asks `HitTest::isOverCarbonUI`; if the point is on Carbon UI it propagates so the widget handles it.
+- **Middle** starts `Pan` and swallows the touch. Each move shifts `m_editorLayer->m_objectLayer` by the screen delta, then calls `constrainGameLayerPosition()` and `updateSlider()`.
+- **Right** hit-tests objects, selects the top one if it is not already selected, and opens `ContextMenu` at the cursor; over empty space it opens the Paste-only menu.
+- **Left** enters `PendingClick`. Moving more than 4 screen points turns it into `PaintPlace` (armed), `Lasso` (started on empty space) or a no-op drag (started on an object). Releasing without moving applies the click rules from the spec table.
+- Vanilla touch behavior Carbon must cancel is cancelled through Editor Touch API events: `MoveCamera` (MB1 panning), `SelectSwipeRectangle` and `HandleSwipeSelection` (replaced by Carbon's lasso), `BeginFreeMove` (no dragging objects in the MVP). `GetSelectableObject` is where Tab-cycling plugs in, using vanilla's `m_cycleIndex`.
+- **Keyboard:** a `KeyboardInputEvent` listener takes Space before vanilla sees it. A hook on `EditorUI::handleAction` drops the vanilla actions that conflict with a mode-less editor: `Spacebar` (20069), `CreateMode`/`EditMode`/`DeleteMode`/`ViewMode` (20027–20030), `Swipe` (20051) and `FreeMove` (20050). `DeselectAll` (20006) passes through and also disarms the drawer item.
+- **Text fields:** while the drawer search has focus, Carbon keybinds stay silent because Geode keybind settings default to `allow-in-text-inputs: false`; Space and Esc are still read by the drawer itself.
+
+## Visual design
+
+Carbon uses near-black neutral grays with one warm orange accent, the way DaVinci Resolve does: chrome stays quiet so the level is the brightest thing on screen, and orange only marks what is active. These values are a starting point; they all live in `Theme.hpp`, so changing one is a one-line edit.
+
+The armed object is the only element drawn in the orange accent until something else becomes active.
+
+### Palette
+
+| Token | Hex | Used for |
+|---|---|---|
+| `bgApp` | `#121212` | Behind panels where no level shows |
+| `bgPanel` | `#1C1C1C` | Rail, right panel, drawer body |
+| `bgSection` | `#232323` | Section headers, context menu |
+| `bgField` | `#161616` | Number and text fields, search box |
+| `bgHover` | `#2C2C2C` | Hovered rows and buttons |
+| `bgPressed` | `#343434` | Pressed buttons, open section header |
+| `border` | `#2F2F2F` | 1-point dividers between areas |
+| `textPrimary` | `#D4D4D4` | Labels and values |
+| `textSecondary` | `#8A8A8A` | Units, hints, placeholder text |
+| `textDisabled` | `#5A5A5A` | Disabled controls |
+| `accent` | `#E8823A` | Armed item, focused field, active toggle, lasso stroke |
+| `accentSoft` | `#E8823A` at 18% opacity | Armed item fill, lasso fill, selected row |
+| `danger` | `#D2554C` | Delete confirmations, errors |
+| `success` | `#5DB872` | Playtest running indicator |
+
+### Type and sizes
+
+GD lays out UI in points: about 569 × 320 at 16:9, so one point is about 3.4 pixels on a 1080p screen. Sizes below are in points.
+
+| Element | Size |
+|---|---|
+| UI font | Inter (SIL Open Font License), added under `resources.fonts` and converted by Geode at size 64, drawn with `geode::Label` |
+| Body text | 4.5 pt (about 15 px at 1080p) |
+| Small text | 3.8 pt (about 13 px) |
+| Section title | 5 pt, semibold |
+| Left rail | 26 pt wide, 18 pt square buttons, 4 pt gaps |
+| Right panel | 130 pt wide (about 23% of the screen), full height, scrolls |
+| Drawer | Full width left of the panel, 110 pt tall when open, slides in over 0.12 s |
+| Object cell in the drawer | 20 pt square, 3 pt gap |
+| Row height in panel and menus | 11 pt |
+| Corner radius | 1.5 pt on fields and buttons, 0 on panels |
+
+**Icons:** flat white line icons on a transparent background, tinted with `textPrimary` and `accent` at runtime, so one sprite serves every state. Draw them at 64 × 64 px.
+
+**Selection on the canvas:** vanilla tints selected objects green. A setting can switch the tint to `accent` through `GameObject::selectObject(ccColor3B)`; default it to off so the first build changes as little as possible.
+
+**Check early:** small bitmap text in cocos can look soft. Phase 2 must show the font at 3.8 pt and 4.5 pt on a 1080p and a 1440p screen before the size table is final.
+
+## Implementation phases
+
+The MVP is Phases 0 to 7, built in order; each phase ends with checks run in game before the next starts. Phase 0 settles four unknowns that would otherwise cause rework later.
+
+### Phase 0 — Toolchain and spikes
+
+1. Install the toolchain from the Geode docs: CMake 3.29+, LLVM and Ninja (clang is recommended over MSVC), Visual Studio 2022 Build Tools for the Windows SDK, and the Geode CLI (`winget install GeodeSDK.GeodeCLI`; CLI 4.0.0 or newer is required by Geode v6). Then run `geode config setup` (points the CLI at your GD install), `geode sdk install`, `geode sdk install-binaries` and `geode sdk update`, and check the SDK reports 6.0.0.
+2. Run `geode new`, set the id to `<your-name>.carbon-editor`, name "Carbon Editor", `"gd": { "win": "2.2091" }`, `"geode": "6.0.0"`. Add dependencies: `geode.node-ids` 1.24.0-beta.1, `alphalaneous.editor-touch-api` 1.0.0-beta.4, `alphalaneous.alphas-ui-pack` 1.5.0-beta.2. Add incompatibilities: `alphalaneous.tinker`, `undefined0.lasso-select`. Add a GPL-3.0 `LICENSE` file.
+3. Install DevTools in game for inspecting nodes.
+4. Run four throwaway spikes and write each result into this file (see [Spike results](#spike-results)):
+   - **Input:** log every `alpha::editor_touch::TouchBegin` with its button. Confirm middle and right clicks arrive in the editor.
+   - **Hidden modes:** with vanilla mode buttons hidden, set Build mode with an object armed through `toggleMode` or `m_selectedMode` plus `m_selectedObjectIndex`, and confirm a click places the object. Confirm the numbers for Delete and View.
+   - **Save and Play:** create `EditorPauseLayer::create(m_editorLayer)`, add it to the scene invisibly, call `onSaveAndPlay(nullptr)`. If that fails, save through the pause layer and replace the scene with a `PlayLayer` for the level.
+   - **Font:** draw `geode::Label` with Inter at 3.8 and 4.5 points on 1080p and 1440p and judge sharpness.
+
+**Done when:** the empty mod loads on 2.2091 Windows and all four spike results are recorded.
+
+### Phase 1 — Escape hatch, bridge and mouse input
+
+1. Add the `enabled` setting. In each `$modify`, use `onModify` to set hooks to not auto-enable and toggle them from the setting, the pattern Tinker uses in `InputsHandler.hpp`. The value is read once when the editor opens.
+2. Create `CarbonEditor` in a hook on `EditorUI::init`, after the original returns, and store it in the hook's `Fields`.
+3. Write `EditorBridge` with: `objectsAt(point)`, `pickTop(objects)` via `getCycledObject`, `select(obj)`, `toggle(obj)`, `selectMany(objects, additive)` via `selectObjects`, `deselectAll()`, `objectsInRect(rect)` via `LevelEditorLayer::objectsInRect(rect, false)`, `pan(delta)`. Skip objects on locked layers (`isLayerLocked`) and objects `canSelectObject` rejects.
+4. Write `InputRouter` on Editor Touch API events: MMB pan, MB1 click select, Shift toggle, Tab + click cycle, marquee lasso on drag from empty space (a rectangle, like vanilla's swipe box), Shift lasso adds. Draw the marquee with `LassoOverlay` in `accent` and `accentSoft`.
+5. Cancel the vanilla behaviors listed in Architecture: MB1 pan, swipe selection, free move.
+6. Put the editor in Edit mode when it opens.
+7. Leave input alone during playtest (`m_editorLayer->m_playbackMode != PlaybackMode::Not`), so the player's clicks still jump.
+
+**Done when:**
+
+- MMB drag pans smoothly in every direction and stops at the level's left edge like vanilla.
+- MB1 never pans the camera.
+- Click selects one object; click on empty space deselects; Shift-click adds and removes.
+- Dragging from empty space draws the marquee and selects what it covers; Shift adds to the existing selection.
+- Dragging from an object selects only that object and moves nothing.
+- Tab + click steps through stacked objects.
+- Undo, redo, delete, rotate, flip and keyboard nudge still work through GD's own keybinds.
+- With `enabled` off, the vanilla editor behaves exactly as without the mod.
+
+### Phase 2 — UI shell
+
+1. In `Shell`, hide every vanilla node except the ones Carbon keeps, by Node IDs. Hide the whole menu and disable its touch, not just its sprite. Keep the list in one table so it is easy to audit.
+2. Vanilla shows its nodes again in several places. Re-apply the hidden state after `updateButtons`, `toggleMode`, `showUI`, `playtestStopped` and `updateCreateMenu`, and log once if a hidden node becomes visible somewhere else.
+3. Decide how `m_toolbarHeight` is handled. Vanilla uses it to separate toolbar touches from canvas touches; Carbon's canvas reaches the bottom of the screen, so set it to 0 if the spike shows no side effects on camera limits.
+4. Build `LeftRail` from the mockup: settings, pause, music playback, playtest (with stop and pause states), Save and Play, then link, unlink and enable-link. Each button calls the vanilla handler through `EditorBridge` (`onSettings`, `onPause`, `onPlayback`, `onPlaytest`, `onStopPlaytest`, `onGroupSticky`, `onUngroupSticky`, the enable-link toggle).
+5. Build `LayerBar` at the top right of the canvas: previous, label, next, lock, all-layers. Reuse vanilla's handlers behind `prev-layer-button`, `next-layer-button` and `lock-layer-button`.
+6. Add `Theme.hpp`, the font and the icon set. Recompute `canvasRect` on `WindowResizeEvent`.
+
+**Done when:**
+
+- Only Carbon UI is visible in the editor, before, during and after a playtest.
+- Every rail and layer button does what its vanilla counterpart did.
+- Save and Play saves the level and opens it in play mode.
+- Clicks on Carbon UI never select or place on the canvas behind it.
+- Resizing the window keeps every element in place.
+
+### Phase 3 — Context menu
+
+1. On right click over an object, select it if needed and open `ContextMenu` at the cursor, clamped inside the screen. On right click over empty space, open the same menu with only Paste, disabled when the clipboard is empty. Keep the screen point and its world position.
+2. Items in order, with dividers: Deselect (`onDeselectAll`), Go To Layer (`onGoToLayer`) · Copy (`onCopy`), Paste, Duplicate (`onDuplicate`) · Copy Values (`onCopyState`), Paste State (`onPasteState`), Paste Color (`onPasteColor`). Show each item's keybind on the right in `textSecondary`.
+3. Paste at cursor: read `GameManager::m_editorClipboard`, call `pasteObjects(str, false, false)`, move the result with `repositionObjectsToCenter(objects, worldPoint, true)`, then select the pasted objects. Check that undo removes them in one step.
+4. Close on Esc, on any click outside, and when the selection changes.
+
+**Done when:** every item works on one object and on a multi-selection, the empty-space menu pastes, and pasting lands centered on the cursor.
+
+### Phase 4 — Object catalog and names
+
+1. `ObjectCatalog` reads `EditorUI::m_createButtonBars` after `init`. Each `EditButtonBar` holds `CreateMenuItem`s with `m_objectID`; each bar becomes a category named after its build tab (block, outline, slope, hazard, 3d, portal, monster, pixel, collectible, icon, deco, sawblade, trigger, custom). The custom bar becomes the Saved section.
+2. `ObjectNames` downloads `objects.csv` and `version` from GDObjectNames with `web::WebRequest`, caches the file in the mod's save directory, and re-downloads when the remote version is higher. Missing names fall back to "Object <id>".
+3. Build a search index once per editor session: lower-case name, name without spaces, words, and the ID as text.
+4. Ranking: exact name, then a name that starts with the query, then a word that starts with it, then substring, then ID match. Since Space closes the drawer, "movetrig" must match "Move Trigger" through the no-space form.
+
+**Done when:** typing `move` lists Move Trigger first, and the index builds in under 50 ms on a mid-range PC (log the time).
+
+### Phase 5 — Item drawer
+
+1. Space opens the drawer and focuses its `geode::TextInput`; Space again closes it. Esc clears the search, then closes. Consume Space in the input so it never types.
+2. Sections are collapsible, in this order: Favorites (open by default, always first), then one per catalog category, ending with Saved (vanilla's custom objects, where the custom tab sat). Favorites are object IDs stored in saved values.
+3. With a query, show only matching objects, grouped by section, sections with no match hidden.
+4. Create cells only for visible rows. There are thousands of objects; scrolling must not build them all.
+5. Icons: create the vanilla button through `EditorUI::getCreateBtn(id, bg)` and reuse its sprite, so icons match vanilla. Hover shows a tooltip with the name and ID.
+6. Clicking a cell arms it (accent outline and fill) and puts vanilla in Build mode with that ID. Clicking the armed cell again, or the Deselect shortcut, disarms and returns to Edit mode. Right click on a cell toggles favorite.
+7. Paint-place: MB1 drag while armed lets vanilla build-mode swipe place along the path. Force vanilla swipe on only for the duration of the drag.
+
+**Done when:**
+
+- Space, `m`, `o`, `v`, `e`, click the result, click the canvas places a Move Trigger.
+- Dragging while armed places one object per grid cell, with a single undo step per drag.
+- Favorites survive a game restart.
+- Scrolling the full catalog stays at the game's frame rate.
+
+### Phase 6 — Right settings panel (MVP)
+
+1. The panel shows the current selection. With nothing selected it shows the level name and object count.
+2. Sections appear only when they apply, always in this order: Object-specific, Groups, Colors, Layers, Advanced.
+3. **Object-specific:** the object's name and ID; for triggers and special objects, an "Open settings" button that activates vanilla's hidden Edit Object button (`m_editObjectBtn->activate()`), so every trigger is usable from day one.
+4. **Groups:** group chips with remove; an add field with "next free". Write through the vanilla group logic (`SetGroupIDLayer`), not raw fields, so undo and multi-object edits behave like vanilla. Spike first: create the layer hidden, drive `onAddGroup` and `onRemoveFromGroup`, then dispose it. If that misbehaves, call `addToGroup` and `removeFromGroup` on each object and create the undo step yourself.
+5. **Layers:** editor layer, editor layer 2, Z layer and Z order as inline fields, using the same bridge pattern.
+6. **Colors and Advanced:** read-only summaries plus a button that opens the vanilla popup (activate the hidden `m_editHSVBtn`, `m_editSpecialBtn` or `m_editObjectBtn`; activating vanilla's own buttons keeps their enable rules).
+7. Multi-selection shows a value when all objects share it and an em dash when they differ; typing a value applies it to all.
+
+**Done when:** editing groups and layers inline matches the vanilla popups' results, and undo reverts each edit in one step.
+
+### Phase 7 — Hardening and release
+
+1. Shortcuts: add Carbon's `keybind` settings (category `editor`): Toggle drawer (Space), Cycle modifier (Tab, held), Save and Play (Ctrl+Enter). Filter vanilla actions in `handleAction` as described in Architecture.
+2. Esc order: close context menu, then drawer, then disarm, then vanilla pause.
+3. Test with GD's 2.2091 editor windows (Find Object, Grid Settings, Move Step, Editor Commands; all `EditorWindowPopup` subclasses) open: they must stay on top of Carbon UI and receive their clicks.
+4. Optional: list tabs from Editor Tab API's `getAllTabs()` as extra drawer sections so other mods' tabs are not lost.
+5. Write `about.md` with the controls table, add a logo, and publish to the Geode index as Windows only.
+
+**Done when:** a full session (open, build, playtest, save, exit, reopen) produces no warnings in the Geode log and no crash.
+
+### After the MVP
+
+- Per-trigger panel UIs, starting with the most used: Move, Color, Alpha, Toggle, Spawn, Rotate, Pulse. Use RobTop's editor guide for each property and drive values through the vanilla popup's `valueChanged(property, value)` so undo stays vanilla.
+- Selection tool (replacing the delete tab): filters by ID, group, color and layer.
+- View tool (replacing the view tab): the toggles vanilla keeps in its view tab.
+- Moving objects: Blender-style drag sliders for X, Y, rotation and scale, with step buttons.
+- Zoom to cursor, accent selection tint as default.
+
+## Spike results
+
+*Fill in during Phase 0.*
+
+| Spike | Result |
+|---|---|
+| Input | — |
+| Hidden modes | — |
+| Save and Play | — |
+| Font | — |
+
+## Technical reference
+
+Everything below was read from the 2.2091 bindings at `geode-sdk/bindings` commit `5e85a108` (26 Nov 2026) and Geode commit `ddeaa7cf` (v6.0.0). Functions marked `win inline` in the bindings are inlined on Windows: they can be called (Geode provides them) but not hooked.
+
+### EditorUI
+
+| Need | Function or member |
+|---|---|
+| Touch entry points | `ccTouchBegan`, `ccTouchMoved`, `ccTouchEnded`, `ccTouchCancelled` (virtual) |
+| Keyboard actions | `virtual bool handleAction(int action, bool down, double timestamp)`, `handleEditorAction(...)`, `keyDown`, `keyUp` |
+| Wheel | `virtual bool scrollWheel(float y, float x)` |
+| Select | `selectObject(GameObject*, bool ignoreFilter)`, `selectObjects(CCArray*, bool ignoreFilter)`, `selectObjectsInRect(CCRect)` (inline), `canSelectObject(GameObject*)` |
+| Deselect | `deselectAll()`, `deselectObject(GameObject*)`, `onDeselectAll(CCObject*)` |
+| Current selection | `m_selectedObject`, `m_selectedObjects`, `getSelectedObjects()` |
+| Cycle stacked objects | `getCycledObject(CCArray* objects, bool dontSkipSelected)`, `m_cycledObjectIndex`; per object `GameObject::m_cycleIndex` |
+| Camera | `moveGamelayer(CCPoint offset)`, `constrainGameLayerPosition()`, `updateSlider()`, `centerCameraOnPoint(CCPoint)`, `updateZoom(float)`; 2.209 pan inertia: `updatePanDecay(float)`, `m_panVelocityX/Y`, `m_panDecayActive` |
+| Modes (hidden) | `toggleMode(CCObject*)`, `m_selectedMode` (2 = build, 3 = edit), `m_selectedObjectIndex` (armed object ID), `onCreateButton(CCObject*)` |
+| Place | `createObject(int id, CCPoint)`, `onCreateObject(int id)`, `getGridSnappedPos(CCPoint)`, `m_swipeEnabled`, `m_swipeActive` |
+| Clipboard | `onCopy`, `onPaste`, `onDuplicate`, `pasteObjects(std::string, bool withColor, bool noUndo)`, `repositionObjectsToCenter(CCArray*, CCPoint, bool absolute)`, `GameManager::m_editorClipboard` |
+| Context menu actions | `onGoToLayer`, `onCopyState` (Copy Values), `onPasteState`, `onPasteColor` |
+| Edit popups | `m_editObjectBtn`, `m_editGroupBtn`, `m_editSpecialBtn`, `m_editHSVBtn`, `editGroup(CCObject*)`, `editObjectSpecial(int)` |
+| Playtest and music | `onPlaytest`, `onStopPlaytest`, `playtestStopped()`, `onPlayback`, `m_playtestBtn`, `m_playtestStopBtn`, `m_playtestPauseBtn` |
+| Link controls | `onGroupSticky` (link), `onUngroupSticky` (unlink), `m_linkBtn`, `m_unlinkBtn`, `m_enableLinkBtn` |
+| Layers | `m_layerPrevBtn`, `m_layerNextBtn`, `m_goToBaseBtn`, `m_currentLayerLabel`, `onLockLayer`, `onGoToBaseLayer` |
+| UI refresh points to re-hide after | `updateButtons()`, `showUI(bool)`, `updateCreateMenu(bool)`, `toggleMode`, `playtestStopped()`, `resetUI()` |
+| Create bars for the catalog | `m_createButtonBars` (CCArray of `EditButtonBar`, each with `m_buttonArray` of `CreateMenuItem` holding `m_objectID`), `getCreateBtn(int id, int bg)` |
+| Pause menu | `onPause`, `onSettings`; `EditorPauseLayer::create(LevelEditorLayer*)`, `onSaveAndPlay`, `onSave`, `saveLevel()` |
+
+### LevelEditorLayer and GameObject
+
+| Need | Function or member |
+|---|---|
+| Hit testing | `objectAtPosition(CCPoint)`, `objectsAtPosition(CCPoint)`, `objectsInRect(CCRect, bool ignoreGroups)` |
+| World layer | `m_objectLayer` (convert screen to world with `convertToNodeSpace`) |
+| Layers | `m_currentLayer`, `isLayerLocked(int)` (inline), `m_lockedLayers` |
+| Playtest state | `m_playbackMode`, `onPlaytest()`, `onStopPlaytest()` |
+| Object fields for the panel | `m_objectID`, `m_groups`, `m_groupCount`, `addToGroup(int)`, `removeFromGroup(int)`, `m_editorLayer`, `m_editorLayer2`, `m_zLayer`, `m_zOrder`, `m_baseColor`, `m_detailColor`, `m_isHighDetail`, `m_isDontFade`, `m_isDontEnter`, `m_hasNoGlow`, `m_isNoTouch`, `m_isPassable`, `m_isHide`, `m_isTrigger`, `m_classType` |
+| Vanilla edit popups | `SetGroupIDLayer::create(GameObject*, CCArray*)` with `onAddGroup`, `onRemoveFromGroup`, `onZLayer`; `SetupTriggerPopup::valueChanged(int property, float value)`, `updateValue`, `getValue` |
+| 2.209 editor windows | `EditorWindowPopup` subclasses: `EditorCommandsPopup`, `FindObjectPopup`, `GridSettingsLayer`, `MoveStepPopup`; `EditorUI::toggleWindow(int)` |
+
+### Vanilla editor action IDs to filter
+
+From the `GJActionID` enum in the bindings' `Enums.hpp`; handled by `EditorUI::handleAction`.
+
+| Action | ID | Carbon |
+|---|---|---|
+| `DeselectAll` | 20006 | Pass through, also disarm |
+| `CreateMode`, `EditMode`, `DeleteMode`, `ViewMode` | 20027–20030 | Drop |
+| `FreeMove` | 20050 | Drop |
+| `Swipe` | 20051 | Drop |
+| `EditorPause` | 20067 | Drop while Carbon has something to close |
+| `Spacebar` (swipe modifier) | 20069 | Drop; Space belongs to the drawer |
+| Undo, Redo, Copy, Paste, Duplicate, DeleteSelected, FlipX/Y, Rotate…, Move… | 20001–20005, 20035–20048, 20095–20110 | Pass through |
+
+### Geode v6 APIs
+
+- **Mouse and keys:** `geode::MouseInputEvent` (`MouseInputData::Button::Left/Right/Middle/Button4/Button5`), `MouseMoveEvent`, `ScrollWheelEvent`, `KeyboardInputEvent`, `geode::cocos::getMousePos()`, all in `Geode/utils/Keyboard.hpp`.
+- **Listening:** `node->addEventListener(Event(), callback)` ties a listener to a node's life; return `ListenerResult::Stop` to swallow.
+- **Keybind settings:** `"type": "keybind"`, `"category": "editor"`, read with `listenForKeybindSettingPresses` or `KeybindSettingPressedEventV3`. See the settings docs.
+- **UI:** `geode::Label` (replaces `CCLabelBMFont`), `geode::TextInput` (rewritten in v6: `unfocus()`, `setAlignment`, callbacks instead of a delegate), `NineSlice`, `ScrollLayer`, `Scrollbar`, `Toggler`, `Button`, `SliderNode`, `Popup`, `WindowResizeEvent`.
+- **Files:** `asp::fs` replaces `std::filesystem`; `getSaveDir()` returns `asp::fs::Path`.
+- Migration notes for anything copied from v5 examples: migrate-v6 in the Geode docs.
+
+### Node IDs Carbon keeps
+
+`music-playback-button`, `playtest-button`, `stop-playtest-button`, `link-button`, `unlink-button`, `enable-link-button`, `prev-layer-button`, `next-layer-button`, `layer-index-label`, `lock-layer-button`, `all-layers-button`, `settings-button`, `pause-button`.
+
+Carbon hides these too and draws its own buttons that activate them, so vanilla's enable rules and states keep working. Every other child of `EditorUI` is hidden, including `toolbar-categories-menu`, `toolbar-toggles-menu`, `editor-buttons-menu`, `build-tabs-menu`, `edit-tab-bar`, `delete-category-menu`, `view-tab-bar`, `undo-menu`, `zoom-menu`, `dpad-move-node` and `position-slider`.
+
+## Risks and testing
+
+The biggest risk is building on three beta dependencies that change almost daily; the second is vanilla quietly re-showing hidden UI. Both are contained by the single-bridge and single-router rules.
+
+| Risk | Effect if it happens | Mitigation |
+|---|---|---|
+| Editor Touch API or Alpha's UI Pack changes or breaks (both beta, updated within the last week) | Input stops working after a dependency update | Pin exact versions in `mod.json`; keep all input behind `InputRouter`; fallback is direct `EditorUI::ccTouch*` hooks |
+| Vanilla shows a hidden node from a path Carbon did not hook | Vanilla buttons reappear over Carbon UI | One hide table, re-applied after every known refresh point; a debug-only check that logs any hidden node that becomes visible |
+| A GD or Geode update changes member names or signatures | Compile errors or crashes | Only `EditorBridge` touches vanilla; rebuild against new bindings and fix one file |
+| Small text looks soft | Panel and drawer look unprofessional | Phase 0 font spike; raise sizes before building screens |
+| Object-name download fails (offline, GitHub down) | Search finds nothing by name | Use the cached file, fall back to IDs, and ask Alphalaneous for permission to bundle the CSV |
+| Save and Play through a hidden pause layer fails | Button does nothing or crashes | Phase 0 spike; fallback saves and opens `PlayLayer` directly |
+| Driving vanilla edit popups headlessly misbehaves | Group or layer edits lose undo | Fallback writes fields directly and records its own undo step |
+| Players rely on Space for vanilla swipe | Confusion after installing | State it in `about.md`; Space is listed in Carbon's keybinds and can be rebound |
+| 2.209 editor windows open under Carbon UI | Windows cannot be clicked | Test in Phase 7; keep Carbon nodes below their z-order |
+| Code reused from Tinker or Silly API without its notices | License violation | Carbon is GPL-3; keep the original copyright notices in every copied file |
+
+### Test checklist for every release
+
+- [ ] Open and close the editor 5 times in a row with no crash or leaked nodes (DevTools tree is clean after exit).
+- [ ] On a large level (50,000+ objects): marquee over 5,000 objects, scroll the full drawer, pan across the whole level; frame rate stays at the game's cap.
+- [ ] Every context-menu item, then undo and redo it.
+- [ ] Locked editor layers are never selected by click, marquee or Tab-cycle.
+- [ ] Playtest from the start and from a start position; stop, pause; Carbon input is inactive during playtest.
+- [ ] Window resize, fullscreen toggle and texture reload: Carbon UI rebuilds in the right place.
+- [ ] GD's own keybind menu: rebinding Undo or Delete still works with Carbon on.
+- [ ] With `enabled` off: the vanilla editor is unchanged.
+- [ ] With Editor Tab API, Node IDs and DevTools loaded together: no errors in the Geode log.
+
+## Open questions
+
+Six questions were answered on 26 Nov 2026 and are now part of the plan; three remain, and none of them blocks Phase 0 or 1.
+
+### Still open
+
+- **Keyboard nudge in the MVP.** In vanilla, the move keys (W, A, S and D by default, with modifier versions for smaller and bigger steps) shift the selected objects by a set distance. The design doc says objects cannot be moved in the MVP, which could mean those keys should be switched off too. The plan keeps them working until the move sliders exist, with a setting to turn them off.
+- **Developer name and mod ID.** Only needed before the first public release; until then use `yourname.carbon-editor`. Geode keeps each mod's settings and saved data under its ID, so changing the ID after release resets every player's favorites and settings.
+- **Bundling object names.** Ask Alphalaneous whether `objects.csv` may ship inside Carbon so search works offline on first launch. Until then Carbon downloads it at runtime.
+
+### Answered
+
+| Question | Answer | Where the plan changed |
+|---|---|---|
+| Paint-place gesture | MB1 + drag while armed, no Shift | Spec table, Phase 5 |
+| Right click on empty space | A menu with only Paste, pasting at the cursor | Spec table, Architecture, Phase 3 |
+| Click on empty space | Deselects when nothing is armed; places when armed | Spec table |
+| Lasso shape | Rectangle | Phase 1, After the MVP |
+| Favorites and Saved | Two sections: Favorites first; Saved at the end, where vanilla's custom tab sat | Phase 4, Phase 5, layout wireframe |
+| License | GPL-3.0, recommended default | Phase 0, Dependencies, Risks |
+
+**Why GPL-3.0:** Tinker and Silly API, the two closest open-source editor mods, are GPL-3, so this choice lets Carbon reuse their code legally, as long as their copyright notices stay in copied files. In return, anyone who reuses Carbon's code must publish theirs under GPL-3 too. MIT is the usual alternative if you want no conditions on reuse, but then no Tinker or Silly API code can be copied in.
+
+## Sources
+
+Repositories were cloned and read at their latest commit on 26 Nov 2026; index data comes from the Geode index API the same day.
+
+- geode-sdk/geode: v6.0.0 changelog and headers (`Keyboard.hpp`, `ui/*`)
+- geode-sdk/bindings: 2.2091 `GeometryDash.bro` and `Enums.hpp`
+- geode-sdk/docs: migrate-v6, events, settings, resources, C++ tools, SDK
+- geode-sdk/NodeIDs: `src/EditorUI.cpp`
+- Geode index API: editor, API and developer-tagged mods for 2.2091 on Windows
+- Tinker and its source
+- Editor Touch API and its source
+- Alpha's UI Pack, Alpha's Geode Utils, Editor Tab API, GDObjectNames
+- Silly API
+- Custom Keybinds
+- Lasso Select, Smooth Editor Panning, Editor Hotbar
+- RobTop's Geometry Dash Editor Guide: opened (200 pages, created 15 Apr 2025); its text could not be extracted, so no trigger details in this plan come from it
+- Inter typeface: SIL Open Font License 1.1
+- The Carbon Editor design doc, screenshots and mockup

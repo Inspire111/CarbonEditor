@@ -1,0 +1,36 @@
+# Carbon Editor
+
+A [Geode](https://geode-sdk.org) mod for Geometry Dash 2.2091 (Windows) that replaces the mobile-first level editor UI with a mode-less, keyboard-and-mouse editor inspired by desktop creative tools like DaVinci Resolve and Blender.
+
+> **Status:** early development. Nothing is playable yet.
+
+## Planned MVP
+
+- **No modes.** Arming an item in the drawer decides what the left mouse button does: select when nothing is armed, place when something is.
+- **Mouse controls.** Middle-drag pans, drag from empty space draws a marquee, Shift adds to the selection, Tab + click cycles through stacked objects.
+- **Item drawer.** Space opens a searchable drawer with every object, favorites and saved objects.
+- **Right-click menu.** Copy, paste at cursor, duplicate, copy/paste state and color, go to layer.
+- **Settings panel.** A right-side panel for the selection's groups, layers, colors and trigger settings.
+- **Stripped UI.** Vanilla buttons are hidden, not removed, so GD's own logic and undo keep working.
+- **Escape hatch.** A setting turns Carbon off and gives you the vanilla editor back.
+
+See [PLAN.md](PLAN.md) for the full spec and build plan.
+
+## Requirements
+
+- Geometry Dash 2.2091 on Windows
+- Geode 6.0.0
+- [Node IDs](https://geode-sdk.org/mods/geode.node-ids), [Editor Touch API](https://geode-sdk.org/mods/alphalaneous.editor-touch-api) and [Alpha's UI Pack](https://geode-sdk.org/mods/alphalaneous.alphas-ui-pack), installed automatically as dependencies
+- Not compatible with Tinker or Lasso Select
+
+## Building
+
+You need CMake 3.29+, LLVM (clang), Ninja, the Visual Studio 2022 Build Tools (for the Windows SDK) and the [Geode CLI](https://docs.geode-sdk.org/getting-started/geode-cli) 4.0.0+ with the Geode SDK 6.0.0 installed.
+
+```powershell
+geode build
+```
+
+## License
+
+GPL-3.0
