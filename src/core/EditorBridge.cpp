@@ -406,6 +406,37 @@ void carbon::EditorBridge::saveAndPlay() {
     pause->onSaveAndPlay(nullptr);
 }
 
+std::vector<carbon::EditorBridge::BuildTab> carbon::EditorBridge::buildTabs() const {
+    // m_createButtonBars holds one bar per build tab, custom tab included, and each bar's
+    // m_buttonArray holds the tab's buttons across all its pages. Editor Tab API fills both the
+    // same way, with EditButtonBar subclasses.
+    std::vector<BuildTab> tabs;
+    if (!m_ui->m_createButtonBars) return tabs;
+
+    // The custom tab's own buttons (new, delete, move up, move down) are CreateMenuItems too, and
+    // vanilla never sets their m_objectID, so it holds garbage. They are skipped by identity.
+    auto controls = m_ui->m_customTabControls;
+
+    for (auto bar : CCArrayExt<EditButtonBar*>(m_ui->m_createButtonBars)) {
+        if (!bar || !bar->m_buttonArray) continue;
+
+        BuildTab tab;
+        tab.index = bar->m_tabIndex;
+        tab.saved = bar == m_ui->m_customTabBar;
+        for (auto item : CCArrayExt<CCObject*>(bar->m_buttonArray)) {
+            if (controls && controls->containsObject(item)) continue;
+            auto button = typeinfo_cast<CreateMenuItem*>(item);
+            if (!button) continue;
+            // Objects have positive IDs. Saved objects have negative ones: their keys in
+            // GameManager's m_customObjectDict.
+            int id = button->m_objectID;
+            if (tab.saved ? id < 0 : id > 0) tab.objectIDs.push_back(id);
+        }
+        tabs.push_back(std::move(tab));
+    }
+    return tabs;
+}
+
 void carbon::EditorBridge::removeToolbarStrip() {
     m_ui->m_toolbarHeight = 0.f;
 }

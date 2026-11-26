@@ -103,6 +103,15 @@ namespace carbon {
         // Saves the level and opens it in play mode, as the pause menu's Save and Play does.
         void saveAndPlay();
 
+        // Vanilla's build tabs and the objects each holds, in vanilla's order. Read from the
+        // editor's create bars, which Editor Tab API rebuilds with the same fields.
+        struct BuildTab {
+            int index = 0;       // vanilla's tab index (13 is the custom tab)
+            bool saved = false;  // the custom tab, which holds the player's saved objects
+            std::vector<int> objectIDs;  // saved objects have negative IDs, their custom object keys
+        };
+        std::vector<BuildTab> buildTabs() const;
+
         // Vanilla's toolbar strip at the bottom of the screen swallows canvas touches; Carbon's
         // canvas reaches the bottom edge.
         void removeToolbarStrip();

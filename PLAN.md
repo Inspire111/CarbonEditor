@@ -118,6 +118,7 @@ carbon-editor/
     data/
       ObjectCatalog.*      // object IDs per category, read from vanilla create bars
       ObjectNames.*        // GDObjectNames download + cache + lookup
+      SearchIndex.*        // name and ID search over the catalog, built per editor session
       Favorites.*          // favorite object IDs in saved values
 ```
 
@@ -307,6 +308,25 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 4. Ranking: exact name, then a name that starts with the query, then a word that starts with it, then substring, then ID match. Since Space closes the drawer, "movetrig" must match "Move Trigger" through the no-space form.
 
 **Done when:** typing `move` lists Move Trigger first, and the index builds in under 50 ms on a mid-range PC (log the time).
+
+**Status: done (26 Nov 2026).** Every check above passed in game, with Editor Tab API on and off (3,927 objects in 13 build tabs either way): `move` and `movetrig` both list Move Trigger first, the catalog reads in under 1 ms and the index builds in 1.4–1.75 ms. The first launch downloaded object names version 4 (3,987 names), and later launches found the cache up to date. The Geode logs showed no Carbon warnings or errors. The first build counted the custom tab's four buttons as saved objects (10 instead of the save file's 6), which was fixed (see the second note) and passed on retest.
+
+**Implementation notes (26 Nov 2026):**
+
+- `EditorBridge::buildTabs` reads `m_createButtonBars`: one bar per build tab, the custom tab included (index 13, also `m_customTabBar`), each holding its buttons for every page in `m_buttonArray`. Editor Tab API replaces vanilla's `setupCreateMenu` but fills the same array with `EditorTab`s, an `EditButtonBar` subclass with the same fields, so one path covers both.
+- The custom tab's own buttons (new, delete, move up, move down, in `m_customTabControls`) are `CreateMenuItem`s whose `m_objectID` vanilla never sets, so it holds garbage (Tinker resets them to 0 for the same reason). The first build counted them as 4 saved objects; the bridge now skips them by identity. Saved objects have negative IDs, their keys in `GameManager::m_customObjectDict` (`getNextUniqueObjectKey` hands out -1, -2, …), so the bridge keeps negative IDs in the custom tab and positive IDs everywhere else.
+- Categories are named by tab index, with Node IDs' names as keys (`block` to `custom`) and titles for the drawer: Blocks, Outlines, Slopes, Hazards, 3D, Portals, Monsters, Pixel Art, Collectibles, Icons, Decoration, Sawblades, Triggers, Saved. Saved sorts last.
+- The catalog is read on the first frame after the editor opens, once every mod's `EditorUI::init` hook has built its tabs. Saving a new custom object changes vanilla's custom tab after that, so Phase 5 should re-read the catalog when it opens the drawer.
+- Saved objects stay out of the search index, since GDObjectNames has no names for them.
+- `ObjectNames` loads `object-names.csv` and `object-names-version.txt` from the save directory when the mod loads, then fetches `version` from `raw.githubusercontent.com/Alphalaneous/GDObjectNames/main` and downloads `objects.csv` when the remote version is higher or nothing is cached. The CSV has one `id,name` row per object, no header and CRLF line ends (version 4: 3,987 rows, highest ID 4539). A failed check logs at info when a cache exists and as a warning when none does; search then finds objects by ID only.
+- The index keeps one key per object (the name's letters and digits in lower case, so the lower-case and no-space forms in one), where each word starts in it, and the ID as text. Queries are normalized the same way, so case, spaces and punctuation never matter.
+- The tiers are the plan's. "A word that starts with it" means the key from the start of any later word, so `movetrig` also finds Area Move Trigger. Within a tier, a match that ends where a word ends comes first (`color` puts Color Trigger before Colored Square), then vanilla's tab order (`trigger` lists Color, Move, Stop, Pulse, Alpha, Toggle). The ID tier matches the whole ID only.
+- Objects without a name (one in version 4: 3663) are found by ID, not by their "Object <id>" fallback.
+- If names arrive after the index was built (first launch, editor opened before the download finished), `CarbonEditor::search` rebuilds it on the next search.
+- Search returns one ranked list. With a query, Phase 5 groups results by section, so it must order the sections by their best match to keep Move Trigger first.
+- Measured outside the game with the same code and data on the development PC: the index builds in about 1 ms for 3,927 objects, and a search takes about 0.1 ms.
+- The object background passed to `getCreateBtn(id, bg)` varies inside a tab (4 or 5 in the outline, hazard, deco and sawblade tabs, per Editor Tab API's copy of vanilla's tables), so Phase 5 can't assume one background per tab. Tinker reads each button's background from a `bg` user object it attaches to the button.
+- The sample searches logged when the editor opens are Phase 4's in-game check. Phase 5 removes them once the drawer shows results.
 
 ### Phase 5 — Item drawer
 

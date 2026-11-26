@@ -1,3 +1,5 @@
+#include "data/ObjectNames.hpp"
+
 #include <Geode/Geode.hpp>
 
 using namespace geode::prelude;
@@ -26,4 +28,8 @@ $on_mod(Loaded) {
             log::warn("{} is {}, but Carbon was tested with {}", dep.id, loaded, dep.version);
         }
     }
+
+    // Object names for the drawer's search: the cached copy now, and a newer one from
+    // GDObjectNames when it has one.
+    carbon::names::load();
 }

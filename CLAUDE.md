@@ -4,7 +4,7 @@ A Windows-only Geode mod that replaces Geometry Dash's level editor UI with a mo
 
 **The full spec and build plan is [PLAN.md](PLAN.md). Read it before starting any work.**
 
-**Status:** Phases 0–3 done (26 Nov 2026). Phase 4 (object catalog and names) is next.
+**Status:** Phases 0–4 done (26 Nov 2026). Phase 5 (item drawer) is next.
 
 Carbon is a personal mod. It won't be submitted to the Geode Index, which rejects mods that are mostly AI-written, so don't add index-submission steps.
 
