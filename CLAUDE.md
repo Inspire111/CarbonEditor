@@ -4,16 +4,34 @@ A Windows-only Geode mod that replaces Geometry Dash's level editor UI with a mo
 
 **The full spec and build plan is [PLAN.md](PLAN.md). Read it before starting any work.**
 
+**Status:** Phase 0 done (26 Nov 2026). Next is Phase 1.
+
+Carbon is a personal mod. It won't be submitted to the Geode Index, which rejects mods that are mostly AI-written, so don't add index-submission steps.
+
 ## Targets
 
 - Geode SDK **6.0.0**, Geometry Dash **2.2091**, **Windows only**
-- Build: CMake + Ninja + clang (LLVM), via the Geode CLI (`geode build`)
 - GD install: `C:\Program Files (x86)\Steam\steamapps\common\Geometry Dash`
+
+## Build
+
+```powershell
+cmake -B build -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build
+```
+
+The build packages the mod and installs the `.geode` into GD's mods folder, so a GD restart picks it up. Close GD before building.
+
+- **Bindings** (the authority for GD signatures), available after configure: `build/_deps/bindings-src/bindings/2.2091/GeometryDash.bro`. Inline bodies are in `.../2.2091/inline/`.
+- **Dependency headers:** `build/geode-deps/<mod-id>/`, included as `<mod-id/Header.hpp>`.
+- **Geode SDK headers:** `%GEODE_SDK%\loader\include\Geode`.
+- **Game logs** (read these to check in-game results): `<GD install>\geode\logs\`, newest file.
 
 ## How to work
 
 - Build **one phase at a time** (PLAN.md, "Implementation phases"). Don't start the next phase until the current one passes its "Done when" checks. Those checks run in game, so the user has to try them. Ask them to, and don't mark a phase done on your own.
-- Record Phase 0 spike results in the "Spike results" table in PLAN.md.
+- Phase 0's spike results and findings (PLAN.md, "Spike results") shape Phases 1–4. Check them before starting a phase.
+- Record each phase's in-game results in PLAN.md, the way Phase 0 did.
 - **The bindings are the authority.** Before using any GD function or member, confirm its signature in `geode-sdk/bindings` for 2.2091 (the copy the Geode SDK installs, under `%GEODE_SDK%`). PLAN.md names functions; the bindings decide. Functions marked `win inline` can be called but not hooked.
 - For Geode v6 APIs, check the SDK headers. Examples written for v5 often don't work on v6 (see migrate-v6).
 
@@ -27,7 +45,7 @@ A Windows-only Geode mod that replaces Geometry Dash's level editor UI with a mo
 
 ## Dependencies
 
-Pin exact versions in `mod.json`: `geode.node-ids` 1.24.0-beta.1, `alphalaneous.editor-touch-api` 1.0.0-beta.4, `alphalaneous.alphas-ui-pack` 1.5.0-beta.2. Incompatible: `alphalaneous.tinker`, `undefined0.lasso-select`.
+Tested versions: `geode.node-ids` 1.24.0-beta.1, `alphalaneous.editor-touch-api` 1.0.0-beta.4, `alphalaneous.alphas-ui-pack` 1.5.0-beta.2. Geode rejects exact pins in `mod.json` (only `>=` or `*`), so `mod.json` requires `>=` these, and `src/main.cpp` logs a warning when a different version is loaded. Update both when you test against a new version. Incompatible: `alphalaneous.tinker`, `undefined0.lasso-select`.
 
 ## Licensing
 
@@ -35,4 +53,4 @@ Carbon is GPL-3.0. Code copied from Tinker or Silly API (GPL-3) must keep its or
 
 ## Open items
 
-- Mod ID: use `yourname.carbon-editor` until the developer name is decided. Changing it after release resets players' data.
+- Mod ID: `yourname.carbon-editor` is a placeholder that can stay. Changing it later resets Carbon's saved favorites and settings.

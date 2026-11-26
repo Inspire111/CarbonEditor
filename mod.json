@@ -1,0 +1,33 @@
+{
+	"geode": "6.0.0",
+	"gd": {
+		"win": "2.2091"
+	},
+	"id": "yourname.carbon-editor",
+	"name": "Carbon Editor",
+	"version": "v0.1.0",
+	"developer": "yourname",
+	"description": "A mode-less, keyboard-and-mouse level editor UI",
+	"tags": ["editor", "enhancement"],
+	"dependencies": {
+		"geode.node-ids": ">=v1.24.0-beta.1",
+		"alphalaneous.editor-touch-api": ">=v1.0.0-beta.4",
+		"alphalaneous.alphas-ui-pack": ">=v1.5.0-beta.2"
+	},
+	"incompatibilities": {
+		"alphalaneous.tinker": "*",
+		"undefined0.lasso-select": "*"
+	},
+	"resources": {
+		"fonts": {
+			"inter": {
+				"path": "resources/fonts/Inter-Regular.ttf",
+				"size": 64
+			},
+			"inter-semibold": {
+				"path": "resources/fonts/Inter-SemiBold.ttf",
+				"size": 64
+			}
+		}
+	}
+}

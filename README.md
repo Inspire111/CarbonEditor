@@ -2,7 +2,9 @@
 
 A [Geode](https://geode-sdk.org) mod for Geometry Dash 2.2091 (Windows) that replaces the mobile-first level editor UI with a mode-less, keyboard-and-mouse editor inspired by desktop creative tools like DaVinci Resolve and Blender.
 
-> **Status:** early development. Nothing is playable yet.
+> **Status:** early development (Phase 0 of 7 done). Nothing is playable yet.
+
+Carbon is a personal project and isn't published on the Geode Index, so you build it from source.
 
 ## Planned MVP
 
@@ -28,8 +30,11 @@ See [PLAN.md](PLAN.md) for the full spec and build plan.
 You need CMake 3.29+, LLVM (clang), Ninja, the Visual Studio 2022 Build Tools (for the Windows SDK) and the [Geode CLI](https://docs.geode-sdk.org/getting-started/geode-cli) 4.0.0+ with the Geode SDK 6.0.0 installed.
 
 ```powershell
-geode build
+cmake -B build -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build
 ```
+
+The build installs the mod into your GD mods folder (set by `geode config setup`).
 
 ## License
 

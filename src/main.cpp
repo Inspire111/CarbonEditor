@@ -1,0 +1,29 @@
+#include <Geode/Geode.hpp>
+
+using namespace geode::prelude;
+
+namespace {
+    // The dependency versions Carbon was last tested against. mod.json can only require
+    // ">=" a version (Geode rejects exact pins), so warn when a different one is loaded.
+    struct TestedDependency {
+        char const* id;
+        char const* version;
+    };
+
+    constexpr TestedDependency kTestedDependencies[] = {
+        {"geode.node-ids", "v1.24.0-beta.1"},
+        {"alphalaneous.editor-touch-api", "v1.0.0-beta.4"},
+        {"alphalaneous.alphas-ui-pack", "v1.5.0-beta.2"},
+    };
+}
+
+$on_mod(Loaded) {
+    for (auto const& dep : kTestedDependencies) {
+        auto mod = Loader::get()->getLoadedMod(dep.id);
+        if (!mod) continue;
+        auto loaded = mod->getVersion().toVString();
+        if (loaded != dep.version) {
+            log::warn("{} is {}, but Carbon was tested with {}", dep.id, loaded, dep.version);
+        }
+    }
+}

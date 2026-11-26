@@ -14,6 +14,8 @@ Carbon Editor is a Windows-only Geode mod that replaces Geometry Dash's mobile-f
 
 **MVP scope:** new mouse behavior, stripped UI, item drawer with search, right-click menu, right-side settings panel. Selection tools, view tools and object moving with sliders come after the MVP.
 
+**Release:** Carbon is a personal mod, built and installed from source. It is not submitted to the Geode Index, which rejects mods whose code is mostly AI-written.
+
 **How to use this doc with Claude Code:** it is referenced from `CLAUDE.md`. Build one phase at a time and do not start the next phase until the current one passes its acceptance checks. Before using any GD function or member, confirm its signature in the `geode-sdk/bindings` files for 2.2091; this plan names functions, but the bindings are the authority.
 
 ## Spec and resolved decisions
@@ -83,7 +85,7 @@ Carbon keeps GD's own editor logic running underneath and replaces only what the
 
 1. **One bridge to vanilla.** Only `EditorBridge` calls `EditorUI` or `LevelEditorLayer` functions. When a signature changes in a GD update, one file changes.
 2. **One input router.** Every mouse and keyboard event goes through `InputRouter`, which decides the gesture. UI widgets never read raw input.
-3. **Hidden modes, not removed modes.** Vanilla stays in Edit mode (`m_selectedMode == 3`) while nothing is armed, and switches to Build mode (`2`) with `m_selectedObjectIndex` set to the armed object while something is armed. Vanilla placement, snapping, smart blocks and undo keep working. Both mode numbers are confirmed by Editor Touch API and Tinker source; confirm Delete and View before relying on them.
+3. **Hidden modes, not removed modes.** Vanilla stays in Edit mode (`m_selectedMode == 3`) while nothing is armed, and switches to Build mode (`2`) with `m_selectedObjectIndex` set to the armed object while something is armed. Vanilla placement, snapping, smart blocks and undo keep working. Phase 0 confirmed all four mode numbers: Delete = 1, Build = 2, Edit = 3, View = 4.
 
 Input flow: `InputRouter` decides, `EditorBridge` talks to vanilla. Middle-click pans in every state, and a right click opens the context menu, which counts as Carbon UI.
 
@@ -184,13 +186,15 @@ GD lays out UI in points: about 569 × 320 at 16:9, so one point is about 3.4 pi
 
 **Selection on the canvas:** vanilla tints selected objects green. A setting can switch the tint to `accent` through `GameObject::selectObject(ccColor3B)`; default it to off so the first build changes as little as possible.
 
-**Check early:** small bitmap text in cocos can look soft. Phase 2 must show the font at 3.8 pt and 4.5 pt on a 1080p and a 1440p screen before the size table is final.
+**Check early:** small bitmap text in cocos can look soft. Phase 2 must show the font at 3.8 pt and 4.5 pt on a 1080p and a 1440p screen before the size table is final. *Checked in Phase 0: the sizes hold at 1080p and 1440p (see Spike results).*
 
 ## Implementation phases
 
 The MVP is Phases 0 to 7, built in order; each phase ends with checks run in game before the next starts. Phase 0 settles four unknowns that would otherwise cause rework later.
 
 ### Phase 0 — Toolchain and spikes
+
+**Status: done (26 Nov 2026).** See [Spike results](#spike-results).
 
 1. Install the toolchain from the Geode docs: CMake 3.29+, LLVM and Ninja (clang is recommended over MSVC), Visual Studio 2022 Build Tools for the Windows SDK, and the Geode CLI (`winget install GeodeSDK.GeodeCLI`; CLI 4.0.0 or newer is required by Geode v6). Then run `geode config setup` (points the CLI at your GD install), `geode sdk install`, `geode sdk install-binaries` and `geode sdk update`, and check the SDK reports 6.0.0.
 2. Run `geode new`, set the id to `<your-name>.carbon-editor`, name "Carbon Editor", `"gd": { "win": "2.2091" }`, `"geode": "6.0.0"`. Add dependencies: `geode.node-ids` 1.24.0-beta.1, `alphalaneous.editor-touch-api` 1.0.0-beta.4, `alphalaneous.alphas-ui-pack` 1.5.0-beta.2. Add incompatibilities: `alphalaneous.tinker`, `undefined0.lasso-select`. Add a GPL-3.0 `LICENSE` file.
@@ -210,7 +214,7 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 3. Write `EditorBridge` with: `objectsAt(point)`, `pickTop(objects)` via `getCycledObject`, `select(obj)`, `toggle(obj)`, `selectMany(objects, additive)` via `selectObjects`, `deselectAll()`, `objectsInRect(rect)` via `LevelEditorLayer::objectsInRect(rect, false)`, `pan(delta)`. Skip objects on locked layers (`isLayerLocked`) and objects `canSelectObject` rejects.
 4. Write `InputRouter` on Editor Touch API events: MMB pan, MB1 click select, Shift toggle, Tab + click cycle, marquee lasso on drag from empty space (a rectangle, like vanilla's swipe box), Shift lasso adds. Draw the marquee with `LassoOverlay` in `accent` and `accentSoft`.
 5. Cancel the vanilla behaviors listed in Architecture: MB1 pan, swipe selection, free move.
-6. Put the editor in Edit mode when it opens.
+6. Put the editor in Edit mode when it opens. Vanilla switches to its last-used mode just after `EditorUI::init` returns (Phase 0 findings), so do this after that, not inside `init`.
 7. Leave input alone during playtest (`m_editorLayer->m_playbackMode != PlaybackMode::Not`), so the player's clicks still jump.
 
 **Done when:**
@@ -226,7 +230,7 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 
 ### Phase 2 — UI shell
 
-1. In `Shell`, hide every vanilla node except the ones Carbon keeps, by Node IDs. Hide the whole menu and disable its touch, not just its sprite. Keep the list in one table so it is easy to audit.
+1. In `Shell`, hide every vanilla node except the ones Carbon keeps, by Node IDs. Hide the whole menu and disable its touch, not just its sprite. Keep the list in one table so it is easy to audit. Start from EditorUI's child list in Phase 0 findings, which includes the tab bars Editor Tab API adds.
 2. Vanilla shows its nodes again in several places. Re-apply the hidden state after `updateButtons`, `toggleMode`, `showUI`, `playtestStopped` and `updateCreateMenu`, and log once if a hidden node becomes visible somewhere else.
 3. Decide how `m_toolbarHeight` is handled. Vanilla uses it to separate toolbar touches from canvas touches; Carbon's canvas reaches the bottom of the screen, so set it to 0 if the spike shows no side effects on camera limits.
 4. Build `LeftRail` from the mockup: settings, pause, music playback, playtest (with stop and pause states), Save and Play, then link, unlink and enable-link. Each button calls the vanilla handler through `EditorBridge` (`onSettings`, `onPause`, `onPlayback`, `onPlaytest`, `onStopPlaytest`, `onGroupSticky`, `onUngroupSticky`, the enable-link toggle).
@@ -252,7 +256,7 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 
 ### Phase 4 — Object catalog and names
 
-1. `ObjectCatalog` reads `EditorUI::m_createButtonBars` after `init`. Each `EditButtonBar` holds `CreateMenuItem`s with `m_objectID`; each bar becomes a category named after its build tab (block, outline, slope, hazard, 3d, portal, monster, pixel, collectible, icon, deco, sawblade, trigger, custom). The custom bar becomes the Saved section.
+1. `ObjectCatalog` reads `EditorUI::m_createButtonBars` after `init`. Each `EditButtonBar` holds `CreateMenuItem`s with `m_objectID`; each bar becomes a category named after its build tab (block, outline, slope, hazard, 3d, portal, monster, pixel, collectible, icon, deco, sawblade, trigger, custom). The custom bar becomes the Saved section. Check this with Editor Tab API installed too, since it rebuilds the tab bars (Phase 0 findings).
 2. `ObjectNames` downloads `objects.csv` and `version` from GDObjectNames with `web::WebRequest`, caches the file in the mod's save directory, and re-downloads when the remote version is higher. Missing names fall back to "Object <id>".
 3. Build a search index once per editor session: lower-case name, name without spaces, words, and the ID as text.
 4. Ranking: exact name, then a name that starts with the query, then a word that starts with it, then substring, then ID match. Since Space closes the drawer, "movetrig" must match "Move Trigger" through the no-space form.
@@ -294,7 +298,7 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 2. Esc order: close context menu, then drawer, then disarm, then vanilla pause.
 3. Test with GD's 2.2091 editor windows (Find Object, Grid Settings, Move Step, Editor Commands; all `EditorWindowPopup` subclasses) open: they must stay on top of Carbon UI and receive their clicks.
 4. Optional: list tabs from Editor Tab API's `getAllTabs()` as extra drawer sections so other mods' tabs are not lost.
-5. Write `about.md` with the controls table, add a logo, and publish to the Geode index as Windows only.
+5. Write `about.md` with the controls table and add a logo. Carbon stays a personal mod (see Overview), so there is no Geode Index submission.
 
 **Done when:** a full session (open, build, playtest, save, exit, reopen) produces no warnings in the Geode log and no crash.
 
@@ -308,14 +312,25 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 
 ## Spike results
 
-*Fill in during Phase 0.*
+Run in game on 26 Nov 2026 with the spike build (`src/spikes/Spikes.cpp`, keys F5–F9 in the editor). Results come from the Geode log and in-game checks.
 
 | Spike | Result |
 |---|---|
-| Input | — |
-| Hidden modes | — |
-| Save and Play | — |
-| Font | — |
+| Input | **Pass.** Editor Touch API's `TouchBegin` arrives for left, right and middle clicks on the canvas, and `getButton()` reports the right button. Geode's `MouseInputEvent` also reports all three, so the fallback path works too. Clicks that never reach the canvas show up only as a `MouseInputEvent`. |
+| Hidden modes | **Pass.** Mode numbers, from the mode buttons' tags: Delete = 1, Build = 2, Edit = 3, View = 4. With the whole bottom toolbar hidden, `toggleMode(m_buildModeBtn)` plus `m_selectedObjectIndex = 1` places a block on every canvas click, and `toggleMode(m_editModeBtn)` selects again. `m_toolbarHeight` is 92 pt. Three clicks with the toolbar hidden logged a mouse press but no `TouchBegin`, most likely inside that bottom strip, so Phase 2 step 3 is needed. |
+| Save and Play | **Pass.** `EditorPauseLayer::create(m_editorLayer)`, added to the scene invisibly, then `onSaveAndPlay(nullptr)`, saves and opens the level in play mode. Tested three times; the scene always switched. No fallback needed. |
+| Font | **Pass at 1080p and 1440p; the size table stands.** At 4.38 px/pt (a 2490 × 1401 window, close to the 2560 × 1440 target), every size is crisp. At 3.25 px/pt (≈1080p), 4.5 pt is clean and 3.8 pt readable. At 2.50 px/pt (a 1424 × 801 window), 3.8 pt breaks up ("Small" reads "Smal"), because the 64 px atlas is shrunk about 6.7× with no mipmaps. If small windows matter later, generate the font nearer its display size. Tested only at texture quality High. |
+
+### Phase 0 findings
+
+- **Exact dependency pins are impossible.** Geode v6 rejects any dependency version in `mod.json` that is not `>=` or `*` (`ModMetadataImpl.cpp`). `mod.json` requires `>=` the tested versions, and `src/main.cpp` logs a warning at load when a different version is loaded. This replaces "Pin exact versions in `mod.json`" in the risk table.
+- **Toolchain:** CMake 4.4, clang-cl 23 (LLVM), Ninja 1.13, Geode CLI 4.0.2, SDK 6.0.0. The build installs the mod into GD automatically. The bindings it fetched are at commit `5e85a108`, the same commit this plan was read from.
+- **Fonts:** Geode converts each TTF at size 64 into SD/HD/UHD variants (16/32/64 px), so one em is 16 pt at every texture quality. Inter's line height is 1.21 em.
+- **`EditorPauseLayer::create` is inline on Windows.** It can be called (the bindings ship its body) but not hooked.
+- **The editor switches mode right after it opens.** Every open logged a `toggleMode` to Build inside `init`, then another to Edit straight after `init` returned, probably restoring the last-used mode. Phase 1 step 6 has to force Edit mode after that, not inside `init`.
+- **Editor Tab API rebuilds the build tabs** when installed, as it is on the development PC. `build-tabs-menu` becomes an `alpha::editor_tabs::TabMenu`, and every bar is an `alpha::editor_tabs::EditorTab`: `block-tab-bar`, `outline-tab-bar`, `slope-tab-bar`, `hazard-tab-bar`, `3d-tab-bar`, `portal-tab-bar`, `monster-tab-bar`, `pixel-tab-bar`, `collectible-tab-bar`, `icon-tab-bar`, `deco-tab-bar`, `sawblade-tab-bar`, `trigger-tab-bar`, `custom-tab-bar`, `edit-tab-bar`, `delete-tab-bar`, `view-tab-bar`. Phases 2 and 4 must work with and without it.
+- **EditorUI's direct children** (Node IDs 1.24.0-beta.1 with Editor Tab API 3.0.0-beta.5): `object-info-label`, `background-sprite`, `position-slider`, `zoom-menu`, `spacer-line-left`, `spacer-line-right`, `layer-locked-sprite`, `toolbar-categories-menu`, `toolbar-toggles-menu`, `undo-menu`, `playback-menu`, `playtest-menu`, `link-menu`, `delete-category-menu`, `zoom-label`, `dpad-move-node`, `settings-menu`, `show-ui-menu`, `layer-menu`, `editor-buttons-menu`, `lock-layer-menu`, `build-tabs-menu`, then the tab bars above. This is the starting point for Phase 2's hide table.
+- **No dependency version warnings:** the loaded dependency versions match the tested ones.
 
 ## Technical reference
 
@@ -333,7 +348,7 @@ Everything below was read from the 2.2091 bindings at `geode-sdk/bindings` commi
 | Current selection | `m_selectedObject`, `m_selectedObjects`, `getSelectedObjects()` |
 | Cycle stacked objects | `getCycledObject(CCArray* objects, bool dontSkipSelected)`, `m_cycledObjectIndex`; per object `GameObject::m_cycleIndex` |
 | Camera | `moveGamelayer(CCPoint offset)`, `constrainGameLayerPosition()`, `updateSlider()`, `centerCameraOnPoint(CCPoint)`, `updateZoom(float)`; 2.209 pan inertia: `updatePanDecay(float)`, `m_panVelocityX/Y`, `m_panDecayActive` |
-| Modes (hidden) | `toggleMode(CCObject*)`, `m_selectedMode` (2 = build, 3 = edit), `m_selectedObjectIndex` (armed object ID), `onCreateButton(CCObject*)` |
+| Modes (hidden) | `toggleMode(CCObject*)` (the sender's tag is the mode), `m_selectedMode` (1 = delete, 2 = build, 3 = edit, 4 = view), `m_selectedObjectIndex` (armed object ID), `onCreateButton(CCObject*)`; mode buttons `m_deleteModeBtn`, `m_buildModeBtn`, `m_editModeBtn`, `m_viewModeBtn` |
 | Place | `createObject(int id, CCPoint)`, `onCreateObject(int id)`, `getGridSnappedPos(CCPoint)`, `m_swipeEnabled`, `m_swipeActive` |
 | Clipboard | `onCopy`, `onPaste`, `onDuplicate`, `pasteObjects(std::string, bool withColor, bool noUndo)`, `repositionObjectsToCenter(CCArray*, CCPoint, bool absolute)`, `GameManager::m_editorClipboard` |
 | Context menu actions | `onGoToLayer`, `onCopyState` (Copy Values), `onPasteState`, `onPasteColor` |
@@ -392,7 +407,7 @@ The biggest risk is building on three beta dependencies that change almost daily
 
 | Risk | Effect if it happens | Mitigation |
 |---|---|---|
-| Editor Touch API or Alpha's UI Pack changes or breaks (both beta, updated within the last week) | Input stops working after a dependency update | Pin exact versions in `mod.json`; keep all input behind `InputRouter`; fallback is direct `EditorUI::ccTouch*` hooks |
+| Editor Touch API or Alpha's UI Pack changes or breaks (both beta, updated within the last week) | Input stops working after a dependency update | Require `>=` the tested versions (Geode rejects exact pins) and log a warning at load when a different version is loaded; keep all input behind `InputRouter`; fallback is direct `EditorUI::ccTouch*` hooks |
 | Vanilla shows a hidden node from a path Carbon did not hook | Vanilla buttons reappear over Carbon UI | One hide table, re-applied after every known refresh point; a debug-only check that logs any hidden node that becomes visible |
 | A GD or Geode update changes member names or signatures | Compile errors or crashes | Only `EditorBridge` touches vanilla; rebuild against new bindings and fix one file |
 | Small text looks soft | Panel and drawer look unprofessional | Phase 0 font spike; raise sizes before building screens |
@@ -417,13 +432,13 @@ The biggest risk is building on three beta dependencies that change almost daily
 
 ## Open questions
 
-Six questions were answered on 26 Nov 2026 and are now part of the plan; three remain, and none of them blocks Phase 0 or 1.
+Seven questions were answered on 26 Nov 2026 and are now part of the plan; three remain, and none of them blocks Phase 1.
 
 ### Still open
 
 - **Keyboard nudge in the MVP.** In vanilla, the move keys (W, A, S and D by default, with modifier versions for smaller and bigger steps) shift the selected objects by a set distance. The design doc says objects cannot be moved in the MVP, which could mean those keys should be switched off too. The plan keeps them working until the move sliders exist, with a setting to turn them off.
-- **Developer name and mod ID.** Only needed before the first public release; until then use `yourname.carbon-editor`. Geode keeps each mod's settings and saved data under its ID, so changing the ID after release resets every player's favorites and settings.
-- **Bundling object names.** Ask Alphalaneous whether `objects.csv` may ship inside Carbon so search works offline on first launch. Until then Carbon downloads it at runtime.
+- **Developer name and mod ID.** No longer blocking: with no public release, `yourname.carbon-editor` can stay. Geode keeps each mod's settings and saved data under its ID, so changing the ID later resets Carbon's favorites and settings.
+- **Bundling object names.** Ask Alphalaneous whether `objects.csv` may ship inside Carbon so search works offline on first launch. Until then Carbon downloads it at runtime. This only matters if the file would go into the public repo or a build shared with others.
 
 ### Answered
 
@@ -435,6 +450,7 @@ Six questions were answered on 26 Nov 2026 and are now part of the plan; three r
 | Lasso shape | Rectangle | Phase 1, After the MVP |
 | Favorites and Saved | Two sections: Favorites first; Saved at the end, where vanilla's custom tab sat | Phase 4, Phase 5, layout wireframe |
 | License | GPL-3.0, recommended default | Phase 0, Dependencies, Risks |
+| Release | A personal mod, not submitted to the Geode Index (it rejects mods that are mostly AI-written) | Overview, Phase 7 |
 
 **Why GPL-3.0:** Tinker and Silly API, the two closest open-source editor mods, are GPL-3, so this choice lets Carbon reuse their code legally, as long as their copyright notices stay in copied files. In return, anyone who reuses Carbon's code must publish theirs under GPL-3 too. MIT is the usual alternative if you want no conditions on reuse, but then no Tinker or Silly API code can be copied in.
 
