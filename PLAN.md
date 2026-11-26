@@ -312,7 +312,7 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 
 ## Spike results
 
-Run in game on 26 Nov 2026 with the spike build (`src/spikes/Spikes.cpp`, keys F5–F9 in the editor). Results come from the Geode log and in-game checks.
+Run in game on 26 Nov 2026 with the spike build (keys F5–F9 in the editor). Results come from the Geode log and in-game checks. The spike code was deleted afterwards. It is still in commit `c388ed4` (`src/spikes/Spikes.cpp`), where Phase 2 can reuse the Save and Play call and the font sizing.
 
 | Spike | Result |
 |---|---|
