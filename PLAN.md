@@ -48,9 +48,9 @@ The editor has no modes: whether a drawer item is armed decides what the left mo
 **Decisions taken in this plan:**
 
 - **Shortcuts:** delete, undo, redo, rotate, flip and keyboard nudge stay as GD 2.2091's own editor actions, which players already rebind in GD's keybind menu. Carbon adds only its own actions (drawer toggle, Save and Play) as Geode keybind settings.
-- **Keyboard nudge stays on.** The doc says objects cannot be moved in the MVP; that is read as "no new move UI", not "disable vanilla nudge". A setting can turn it off.
+- **Keyboard nudge stays on.** The doc says objects cannot be moved in the MVP; that is read as "no new move UI", not "disable vanilla nudge". There is no setting to turn it off.
 - **Space is taken from vanilla.** In 2.2091, Space is the `Spacebar` action that acts as a swipe modifier; Carbon consumes it for the drawer.
-- **Escape hatch:** a setting "Use Carbon Editor" (default on), read when the editor opens. When off, every Carbon hook is disabled and the vanilla editor runs untouched.
+- **Escape hatch:** a setting "Use Carbon Editor" (default on), read when the editor opens. When off, every Carbon hook just calls the original and the vanilla editor runs untouched.
 - **Layout from the mockup:** a left icon rail, layer controls at the top right of the canvas, a full-height right panel, and a drawer that spans the full width under the canvas. Colors and type follow the palette section below.
 
 ## Dependencies and ecosystem
@@ -184,7 +184,7 @@ GD lays out UI in points: about 569 × 320 at 16:9, so one point is about 3.4 pi
 
 **Icons:** flat white line icons on a transparent background, tinted with `textPrimary` and `accent` at runtime, so one sprite serves every state. Draw them at 64 × 64 px.
 
-**Selection on the canvas:** vanilla tints selected objects green. A setting can switch the tint to `accent` through `GameObject::selectObject(ccColor3B)`; default it to off so the first build changes as little as possible.
+**Selection on the canvas:** vanilla's green tint stays in the MVP. An `accent` tint (through `GameObject::selectObject(ccColor3B)`) is listed under After the MVP.
 
 **Check early:** small bitmap text in cocos can look soft. Phase 2 must show the font at 3.8 pt and 4.5 pt on a 1080p and a 1440p screen before the size table is final. *Checked in Phase 0: the sizes hold at 1080p and 1440p (see Spike results).*
 
@@ -209,7 +209,7 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 
 ### Phase 1 — Escape hatch, bridge and mouse input
 
-1. Add the `enabled` setting. In each `$modify`, use `onModify` to set hooks to not auto-enable and toggle them from the setting, the pattern Tinker uses in `InputsHandler.hpp`. The value is read once when the editor opens.
+1. Add the `enabled` setting, read once when the editor opens. Carbon exists for an editor only if the setting was on when it opened, so every hook starts by checking for that editor's `CarbonEditor` and, without one, just calls the original. No hook toggling is needed.
 2. Create `CarbonEditor` in a hook on `EditorUI::init`, after the original returns, and store it in the hook's `Fields`.
 3. Write `EditorBridge` with: `objectsAt(point)`, `pickTop(objects)` via `getCycledObject`, `select(obj)`, `toggle(obj)`, `selectMany(objects, additive)` via `selectObjects`, `deselectAll()`, `objectsInRect(rect)` via `LevelEditorLayer::objectsInRect(rect, false)`, `pan(delta)`. Skip objects on locked layers (`isLayerLocked`) and objects `canSelectObject` rejects.
 4. Write `InputRouter` on Editor Touch API events: MMB pan, MB1 click select, Shift toggle, click again to cycle through a stack, marquee lasso on drag from empty space (a rectangle, like vanilla's swipe box), Shift lasso adds. Draw the marquee with `LassoOverlay` in `accent` and `accentSoft`.
@@ -240,14 +240,14 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 - Every selection change records vanilla's selection undo step (`createUndoSelectObject`) and plays vanilla's selection sounds (121 for clicks, 122 for the marquee), as vanilla's own selection does.
 - Carbon's Editor Touch API listeners use priority -1000, so they run before the API's own listeners (priority 0), which hand left clicks to vanilla.
 - Panning calls `constrainGameLayerPosition(-100, -100)`, the margins vanilla's own camera drag uses.
-- Phase 1 has one hook, `EditorUI::init`, which adds nothing when `enabled` is off. Hooks added in later phases need the `onModify` toggle pattern.
+- Phase 1 has one hook, `EditorUI::init`, which adds nothing when `enabled` is off. Hooks added in later phases call the original straight away when the editor has no `CarbonEditor` (step 1).
 - `HitTest` waits for Phase 2, when the first Carbon widget exists.
 - Shift-clicking empty space keeps the selection.
 
 ### Phase 2 — UI shell
 
-1. In `Shell`, hide every vanilla node except the ones Carbon keeps, by Node IDs. Hide the whole menu and disable its touch, not just its sprite. Keep the list in one table so it is easy to audit. Start from EditorUI's child list in Phase 0 findings, which includes the tab bars Editor Tab API adds.
-2. Vanilla shows its nodes again in several places. Re-apply the hidden state after `updateButtons`, `toggleMode`, `showUI`, `playtestStopped` and `updateCreateMenu`, and log once if a hidden node becomes visible somewhere else.
+1. In `Shell`, move every vanilla child of `EditorUI` into one invisible container node added to `EditorUI`, keeping each node's position and z order. Vanilla keeps its pointers and can call `setVisible(true)` on its nodes as often as it likes; they stay hidden because their parent is hidden, and a `CCMenu` ignores touches while any ancestor is invisible. Nothing is deleted. Start from EditorUI's child list in Phase 0 findings, which includes the tab bars Editor Tab API adds, and move children vanilla adds later (popups excepted) the same way.
+2. Spike this first and check: other mods that look up vanilla nodes with `getChildByID` on `EditorUI` (Node IDs' `getChildByIDRecursive` still finds them), Editor Touch API's over-menu check (`overItem`) for hidden menus, and playtest start and stop. If the container fails, fall back to hiding each node and re-hiding after `updateButtons`, `toggleMode`, `showUI`, `playtestStopped` and `updateCreateMenu`.
 3. Decide how `m_toolbarHeight` is handled. Vanilla uses it to separate toolbar touches from canvas touches; Carbon's canvas reaches the bottom of the screen, so set it to 0 if the spike shows no side effects on camera limits.
 4. Build `LeftRail` from the mockup: settings, pause, music playback, playtest (with stop and pause states), Save and Play, then link, unlink and enable-link. Each button calls the vanilla handler through `EditorBridge` (`onSettings`, `onPause`, `onPlayback`, `onPlaytest`, `onStopPlaytest`, `onGroupSticky`, `onUngroupSticky`, the enable-link toggle).
 5. Build `LayerBar` at the top right of the canvas: previous, label, next, lock, all-layers. Reuse vanilla's handlers behind `prev-layer-button`, `next-layer-button` and `lock-layer-button`.
@@ -284,7 +284,7 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 1. Space opens the drawer and focuses its `geode::TextInput`; Space again closes it. Esc clears the search, then closes. Consume Space in the input so it never types.
 2. Sections are collapsible, in this order: Favorites (open by default, always first), then one per catalog category, ending with Saved (vanilla's custom objects, where the custom tab sat). Favorites are object IDs stored in saved values.
 3. With a query, show only matching objects, grouped by section, sections with no match hidden.
-4. Create cells only for visible rows. There are thousands of objects; scrolling must not build them all.
+4. Build every cell once when the drawer is first opened, as vanilla builds all its create buttons when the editor opens. Log how long it takes. Switch to creating cells only for the rows on screen if that build or scrolling measurably stutters.
 5. Icons: create the vanilla button through `EditorUI::getCreateBtn(id, bg)` and reuse its sprite, so icons match vanilla. Hover shows a tooltip with the name and ID.
 6. Clicking a cell arms it (accent outline and fill) and puts vanilla in Build mode with that ID. Clicking the armed cell again, or the Deselect shortcut, disarms and returns to Edit mode. Right click on a cell toggles favorite.
 7. Paint-place: MB1 drag while armed lets vanilla build-mode swipe place along the path. Force vanilla swipe on only for the duration of the drag.
@@ -324,7 +324,7 @@ The MVP is Phases 0 to 7, built in order; each phase ends with checks run in gam
 - Selection tool (replacing the delete tab): filters by ID, group, color and layer.
 - View tool (replacing the view tab): the toggles vanilla keeps in its view tab.
 - Moving objects: Blender-style drag sliders for X, Y, rotation and scale, with step buttons.
-- Zoom to cursor, accent selection tint as default.
+- Zoom to cursor, accent selection tint.
 
 ## Spike results
 
@@ -424,7 +424,7 @@ The biggest risk is building on three beta dependencies that change almost daily
 | Risk | Effect if it happens | Mitigation |
 |---|---|---|
 | Editor Touch API or Alpha's UI Pack changes or breaks (both beta, updated within the last week) | Input stops working after a dependency update | Require `>=` the tested versions (Geode rejects exact pins) and log a warning at load when a different version is loaded; keep all input behind `InputRouter`; fallback is direct `EditorUI::ccTouch*` hooks |
-| Vanilla shows a hidden node from a path Carbon did not hook | Vanilla buttons reappear over Carbon UI | One hide table, re-applied after every known refresh point; a debug-only check that logs any hidden node that becomes visible |
+| Vanilla shows a hidden node again | Vanilla buttons reappear over Carbon UI | Vanilla nodes live in one invisible container, so their own visibility doesn't matter (Phase 2); the fallback re-hides after every known refresh point |
 | A GD or Geode update changes member names or signatures | Compile errors or crashes | Only `EditorBridge` touches vanilla; rebuild against new bindings and fix one file |
 | Small text looks soft | Panel and drawer look unprofessional | Phase 0 font spike; raise sizes before building screens |
 | Object-name download fails (offline, GitHub down) | Search finds nothing by name | Use the cached file, fall back to IDs, and ask Alphalaneous for permission to bundle the CSV |
@@ -448,11 +448,10 @@ The biggest risk is building on three beta dependencies that change almost daily
 
 ## Open questions
 
-Seven questions were answered on 26 Nov 2026 and are now part of the plan; three remain, and none of them blocks Phase 1.
+Eight questions were answered on 26 Nov 2026 and are now part of the plan; two remain, and neither blocks Phase 2.
 
 ### Still open
 
-- **Keyboard nudge in the MVP.** In vanilla, the move keys (W, A, S and D by default, with modifier versions for smaller and bigger steps) shift the selected objects by a set distance. The design doc says objects cannot be moved in the MVP, which could mean those keys should be switched off too. The plan keeps them working until the move sliders exist, with a setting to turn them off.
 - **Developer name and mod ID.** No longer blocking: with no public release, `yourname.carbon-editor` can stay. Geode keeps each mod's settings and saved data under its ID, so changing the ID later resets Carbon's favorites and settings.
 - **Bundling object names.** Ask Alphalaneous whether `objects.csv` may ship inside Carbon so search works offline on first launch. Until then Carbon downloads it at runtime. This only matters if the file would go into the public repo or a build shared with others.
 
@@ -466,6 +465,7 @@ Seven questions were answered on 26 Nov 2026 and are now part of the plan; three
 | Lasso shape | Rectangle | Phase 1, After the MVP |
 | Favorites and Saved | Two sections: Favorites first; Saved at the end, where vanilla's custom tab sat | Phase 4, Phase 5, layout wireframe |
 | License | GPL-3.0, recommended default | Phase 0, Dependencies, Risks |
+| Keyboard nudge in the MVP | Stays on, with no setting to turn it off | Decisions |
 | Release | A personal mod, not submitted to the Geode Index (it rejects mods that are mostly AI-written) | Overview, Phase 7 |
 
 **Why GPL-3.0:** Tinker and Silly API, the two closest open-source editor mods, are GPL-3, so this choice lets Carbon reuse their code legally, as long as their copyright notices stay in copied files. In return, anyone who reuses Carbon's code must publish theirs under GPL-3 too. MIT is the usual alternative if you want no conditions on reuse, but then no Tinker or Silly API code can be copied in.
