@@ -1,5 +1,6 @@
 ﻿#include "ui/Shell.hpp"
 
+#include "core/CarbonEditor.hpp"
 #include "core/EditorBridge.hpp"
 #include "core/Theme.hpp"
 #include "ui/ContextMenu.hpp"
@@ -83,7 +84,7 @@ bool carbon::Shell::init() {
     m_layerBar->setID("layer-bar"_spr);
     this->addChild(m_layerBar, kRailZOrder);
 
-    m_panel = Panel::create(m_bridge);
+    m_panel = Panel::create(m_bridge, m_editor.unifiedColors());
     m_panel->setID("settings-panel"_spr);
     this->addChild(m_panel, kRailZOrder);
 
@@ -185,6 +186,8 @@ void carbon::Shell::setUIHidden(bool hidden) {
 void carbon::Shell::update(float dt) {
     this->hideVanillaUI();
     m_bridge.removeToolbarStrip();
+    // Channels 1 to 4 go back before anything draws with them.
+    m_editor.unifiedColors().enforce();
 
     // The screen size in points changes with the window's aspect ratio.
     auto screen = CCDirector::get()->getWinSize();

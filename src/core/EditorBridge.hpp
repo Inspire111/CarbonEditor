@@ -5,6 +5,7 @@
 
 #include <Geode/Geode.hpp>
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <utility>
@@ -191,11 +192,39 @@ namespace carbon {
         void setZLayer(std::vector<GameObject*> const& objects, int zLayer);
         void setFlag(std::vector<GameObject*> const& objects, ObjectFlag flag, bool on);
 
+        // A color edit: `change` gets each object's color as it is and returns what it becomes.
+        // Runs what vanilla's color popup runs for the new channel and HSV (CustomizeObjectLayer::
+        // updateSelected and hsvPopupClosed), on every given object that has the color.
+        using ColorChange = std::function<ColorState(ObjectColor const&)>;
+        void editColor(std::vector<GameObject*> const& objects, ColorPart part, ColorChange const& change);
+
         // A value the player drags. Each move sets every object to its value from before the drag
         // plus the offset, and the end records one undo step for the whole drag.
         void beginDrag(std::vector<GameObject*> const& objects);
         void dragValue(ObjectValue value, int offset);
+        // The same for a color: each move gives `change` every object's color from before the drag.
+        void dragColor(ColorPart part, ColorChange const& change);
         void endDrag();
+
+        // The level's color channels (its Edit Level colors). The editor copies them onto the
+        // colors it draws with every frame (LevelEditorLayer::transferDefaultColors).
+        struct ChannelColor {
+            std::uint8_t r = 255;
+            std::uint8_t g = 255;
+            std::uint8_t b = 255;
+            bool blending = false;
+            bool operator==(ChannelColor const&) const = default;
+        };
+        // Whether the channel holds just this color: full opacity, no player color, no copying.
+        bool channelIs(int channel, ChannelColor const& color) const;
+        // Whether the level never set the channel: it is GD's plain white.
+        bool isChannelUnset(int channel) const;
+        // Sets the channel to just this color, as vanilla's channel popup leaves it.
+        void setChannel(int channel, ChannelColor const& color);
+        // The channels from first to last (at most 32) that something in the level refers to, as
+        // bits from first up: an object's color, a color or pulse trigger aimed at one or copying
+        // one, or a channel copying one.
+        unsigned channelsInUse(int first, int last) const;
 
         // The lowest group ID no object uses yet, from the level's GroupID Offset up, as vanilla's
         // Edit Group popup offers it.
@@ -250,6 +279,12 @@ namespace carbon {
         void applyChange(GameObject* object, ObjectState const& from, ObjectState const& to);
         void writeValue(GameObject* object, ObjectValue value, int to);
         void writeFlag(GameObject* object, ObjectFlag flag, bool on);
+        // The object's color as the color popup names it, or null when it has none.
+        GJSpriteColor* spriteColor(GameObject* object, ColorPart part) const;
+        ObjectColor colorFacts(GameObject* object, ColorPart part) const;
+        // Writes the channel and the HSV where `from` and `to` differ.
+        void writeColor(GameObject* object, ColorPart part, ColorState const& from, ColorState const& to);
+        GJEffectManager* levelColors() const;
         void editObjects(std::vector<GameObject*> const& objects, std::function<void(GameObject*)> const& change);
         void record(std::vector<PropertyUndo::Change> changes, EditEffects effects);
         void finishPropertyEdit(EditEffects effects);

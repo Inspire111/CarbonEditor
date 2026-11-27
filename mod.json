@@ -25,6 +25,12 @@
 			"description": "Turn this off to get the vanilla editor back. It takes effect the next time you open the editor.",
 			"default": true
 		},
+		"unified-colors": {
+			"type": "bool",
+			"name": "Use unified colors",
+			"description": "Colors objects with hue, saturation and brightness instead of color channels. Carbon keeps channels 1 to 4 as red, red with blending, black and black with blending, and every color comes from those. A level that already uses channels 1 to 4 keeps them until you set it up from the Colors section. Turn this off to pick channels the default way. It takes effect the next time you open the editor.",
+			"default": true
+		},
 		"toggle-drawer": {
 			"type": "keybind",
 			"name": "Toggle item drawer",

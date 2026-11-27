@@ -141,14 +141,20 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
     }
 
     // Carbon's buttons and drawer cells take their own clicks through their menus. A press on a
-    // panel number drags it, or starts typing in it when released where it was. A click anywhere
-    // else on Carbon's UI (the rail's background, say) does nothing, in every state.
+    // panel number drags it, or starts typing in it when released where it was, and a press on a
+    // color slider sets it there and drags it. A click anywhere else on Carbon's UI (the rail's
+    // background, say) does nothing, in every state.
     if (m_hitTest.isMouseOverCarbonUI()) {
         if (button == MouseButton::Left) {
             this->resetLeft();
             auto mouse = geode::cocos::getMousePos();
-            auto field = m_bridge.isPlaytesting() ? std::nullopt : m_panel->fieldAt(mouse);
-            if (field) {
+            bool playtesting = m_bridge.isPlaytesting();
+            auto slider = playtesting ? std::nullopt : m_panel->sliderAt(mouse);
+            auto field = playtesting || slider ? std::nullopt : m_panel->fieldAt(mouse);
+            if (slider) {
+                m_gesture = m_panel->beginSlider(*slider, mouse.x) ? Gesture::SliderDrag : Gesture::OverUI;
+            }
+            else if (field) {
                 m_gesture = Gesture::FieldPress;
                 m_field = *field;
                 m_fieldStartX = mouse.x;
@@ -291,6 +297,10 @@ bool carbon::InputRouter::onTouchMoved(Touch* touch) {
             m_panel->dragTo(geode::cocos::getMousePos().x - m_fieldStartX, shiftHeld());
             return ListenerResult::Stop;
 
+        case Gesture::SliderDrag:
+            m_panel->dragSlider(geode::cocos::getMousePos().x);
+            return ListenerResult::Stop;
+
         case Gesture::ArmedDoubleClick:
             // Moving away makes it no double-click, and nothing else either.
             if (point.getDistance(m_start) > kDragThreshold) m_gesture = Gesture::OverUI;
@@ -355,6 +365,7 @@ bool carbon::InputRouter::onTouchEnded(Touch* touch) {
             return ListenerResult::Stop;
 
         case Gesture::FieldDrag:
+        case Gesture::SliderDrag:
             m_gesture = Gesture::None;
             m_panel->endDrag();
             return ListenerResult::Stop;
@@ -737,6 +748,6 @@ void carbon::InputRouter::paintTo(CCPoint touchPoint) {
 void carbon::InputRouter::resetLeft() {
     if (m_gesture == Gesture::Lasso) m_lasso->hide();
     if (m_gesture == Gesture::Paint) m_bridge.endStroke();
-    if (m_gesture == Gesture::FieldDrag) m_panel->endDrag();
+    if (m_gesture == Gesture::FieldDrag || m_gesture == Gesture::SliderDrag) m_panel->endDrag();
     m_gesture = Gesture::None;
 }

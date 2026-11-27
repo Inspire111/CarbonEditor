@@ -39,6 +39,31 @@ namespace carbon {
     };
     constexpr std::size_t kObjectFlagCount = static_cast<std::size_t>(ObjectFlag::Count);
 
+    // An object's two colors, as vanilla's color popup names them. Some objects show their only
+    // color as Detail there (GameObject::getRelativeSpriteColor), and the panel follows it.
+    enum class ColorPart { Base, Detail };
+
+    // One of an object's colors as the color popup edits it, in GD's own values: the channel the
+    // object picked (0 uses its default) and its HSV adjustment. Hue is -180 to 180 degrees;
+    // saturation and brightness multiply the channel's, or add to it when absolute.
+    struct ColorState {
+        int channel = 0;
+        float hue = 0.f;
+        float saturation = 1.f;
+        float brightness = 1.f;
+        bool absoluteSaturation = false;
+        bool absoluteBrightness = false;
+
+        bool sameHSV(ColorState const& other) const {
+            return hue == other.hue && saturation == other.saturation && brightness == other.brightness
+                && absoluteSaturation == other.absoluteSaturation && absoluteBrightness == other.absoluteBrightness;
+        }
+        // GD's own test (GameObject::updateHSVState): anything but no change at all.
+        bool hasHSV() const { return !this->sameHSV(ColorState{}); }
+
+        bool operator==(ColorState const&) const = default;
+    };
+
     // What the settings panel edits on one object (PLAN.md, Phase 6). EditorBridge reads it and
     // writes it through vanilla's own logic, and a panel undo step holds one from before the edit
     // and one from after it.
@@ -57,6 +82,11 @@ namespace carbon {
         int controlID = 0;
         // The tick-box options, by ObjectFlag. The trigger-only ones stay off on other objects.
         std::array<bool, kObjectFlagCount> flags{};
+        // Its colors. One it doesn't have, or whose channel it can't change, keeps the defaults.
+        ColorState base;
+        ColorState detail;
+
+        ColorState const& color(ColorPart part) const { return part == ColorPart::Base ? base : detail; }
 
         bool operator==(ObjectState const&) const = default;
     };
@@ -74,11 +104,23 @@ namespace carbon {
 
     // One of an object's two colors.
     struct ObjectColor {
-        bool changeable = false;  // the player may pick its channel (vanilla's canChange checks)
+        bool changeable = false;  // the object has it and may pick its channel (vanilla's canChange checks)
         int channel = 0;          // the channel it uses now: its own, or its default
+        int defaultChannel = 0;
         bool isDefault = true;    // it uses its default channel
-        bool hsv = false;         // it has an HSV adjustment
+        ColorState state;
     };
+
+    // The color an object with this state shows, as GJSpriteColor::getColorMode picks its channel.
+    inline ObjectColor describeColor(ColorState const& state, int defaultChannel, bool changeable) {
+        ObjectColor color;
+        color.changeable = changeable;
+        color.channel = state.channel != 0 ? state.channel : defaultChannel;
+        color.defaultChannel = defaultChannel;
+        color.isDefault = state.channel == 0 || state.channel == defaultChannel;
+        color.state = state;
+        return color;
+    }
 
     // What the panel shows about one object.
     struct ObjectFacts {
@@ -92,5 +134,7 @@ namespace carbon {
         bool zLayerFixed = false;  // vanilla never changes its Z layer
         ObjectColor base;
         ObjectColor detail;
+
+        ObjectColor const& color(ColorPart part) const { return part == ColorPart::Base ? base : detail; }
     };
 }

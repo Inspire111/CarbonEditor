@@ -8,7 +8,8 @@
 #include <string>
 
 namespace carbon {
-    // A field that shows a whole number. It takes no clicks of its own: its owner, fed by
+    // A field that shows a number: a whole one, or one with a fixed number of decimals kept as a
+    // whole number of its smallest unit (hundredths for 2). It takes no clicks of its own: its owner, fed by
     // InputRouter, either drags the value (PLAN.md, Phase 6 changes) or starts typing in it. While
     // typing, Enter confirms the edit and Esc cancels it; InputRouter passes those keys on, since
     // GD gives Enter to the editor even while a field is typing. Clicking elsewhere confirms too,
@@ -21,6 +22,7 @@ namespace carbon {
             int max = 0;
             std::string placeholder;
             bool confirmOnBlur = true;  // clicking elsewhere confirms the edit
+            int decimals = 0;           // shown after the point; values count in that unit
         };
 
         // onConfirm gets the typed value, clamped to the range.
@@ -32,6 +34,8 @@ namespace carbon {
         std::optional<int> value() const { return m_value; }
         // Shows this instead of the value while it is dragged, until the next setValue.
         void showText(std::string const& text);
+        // A value as the field writes it, with a plus for an offset when `sign` is set.
+        std::string format(int value, bool sign = false) const;
         void setEnabled(bool enabled);
         bool isEnabled() const { return m_enabled; }
         void setHovered(bool hovered);

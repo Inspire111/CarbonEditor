@@ -29,7 +29,7 @@ namespace {
     }
 }
 
-carbon::CarbonEditor::CarbonEditor(EditorUI* ui) : m_bridge(ui) {
+carbon::CarbonEditor::CarbonEditor(EditorUI* ui) : m_bridge(ui), m_unifiedColors(m_bridge) {
     m_shell = Shell::create(ui, m_bridge, *this);
     ui->addChild(m_shell, kShellZOrder);
 
@@ -49,6 +49,8 @@ void carbon::CarbonEditor::onEditorReady() {
     // Nothing is armed when the editor opens, so it starts in Edit mode.
     m_bridge.enterEditMode();
     this->buildCatalog();
+    // The level is loaded by now, objects and channels.
+    m_unifiedColors.start();
 }
 
 void carbon::CarbonEditor::buildCatalog() {

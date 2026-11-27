@@ -3,6 +3,8 @@
 #include "core/Theme.hpp"
 #include "ui/panel/GroupChip.hpp"
 #include "ui/widgets/CheckBox.hpp"
+#include "ui/widgets/ColorSlider.hpp"
+#include "ui/widgets/ColorSwatch.hpp"
 #include "ui/widgets/NumberField.hpp"
 #include "ui/widgets/TextButton.hpp"
 #include "ui/widgets/Tooltip.hpp"
@@ -90,6 +92,101 @@ namespace {
         return text;
     }
 
+    constexpr ccColor3B kPureRed{255, 0, 0};
+    constexpr ccColor3B kPureBlack{0, 0, 0};
+
+    // The color and slider an HSV field edits.
+    struct HSVField {
+        carbon::ColorPart part;
+        carbon::unified::Slider slider;
+    };
+
+    std::optional<HSVField> hsvField(carbon::Panel::Field field) {
+        using Field = carbon::Panel::Field;
+        using carbon::ColorPart;
+        using carbon::unified::Slider;
+        switch (field) {
+            case Field::BaseHue: return HSVField{ColorPart::Base, Slider::Hue};
+            case Field::BaseSaturation: return HSVField{ColorPart::Base, Slider::Saturation};
+            case Field::BaseBrightness: return HSVField{ColorPart::Base, Slider::Brightness};
+            case Field::DetailHue: return HSVField{ColorPart::Detail, Slider::Hue};
+            case Field::DetailSaturation: return HSVField{ColorPart::Detail, Slider::Saturation};
+            case Field::DetailBrightness: return HSVField{ColorPart::Detail, Slider::Brightness};
+            default: return std::nullopt;
+        }
+    }
+
+    carbon::Panel::Field fieldFor(carbon::ColorPart part, carbon::unified::Slider slider) {
+        using Field = carbon::Panel::Field;
+        using carbon::unified::Slider;
+        bool base = part == carbon::ColorPart::Base;
+        switch (slider) {
+            case Slider::Hue: return base ? Field::BaseHue : Field::DetailHue;
+            case Slider::Saturation: return base ? Field::BaseSaturation : Field::DetailSaturation;
+            case Slider::Brightness: return base ? Field::BaseBrightness : Field::DetailBrightness;
+        }
+        return Field::BaseHue;
+    }
+
+    std::size_t colorIndex(carbon::ColorPart part) {
+        return part == carbon::ColorPart::Base ? 0 : 1;
+    }
+
+    std::size_t sliderIndex(carbon::unified::Slider slider) {
+        switch (slider) {
+            case carbon::unified::Slider::Hue: return 0;
+            case carbon::unified::Slider::Saturation: return 1;
+            case carbon::unified::Slider::Brightness: return 2;
+        }
+        return 0;
+    }
+
+    char const* sliderName(carbon::unified::Slider slider) {
+        switch (slider) {
+            case carbon::unified::Slider::Hue: return "Hue";
+            case carbon::unified::Slider::Saturation: return "Saturation";
+            case carbon::unified::Slider::Brightness: return "Brightness";
+        }
+        return "";
+    }
+
+    // Hue in whole degrees; saturation and brightness to two decimals, as GD shows them.
+    int sliderDecimals(carbon::unified::Slider slider) {
+        return slider == carbon::unified::Slider::Hue ? 0 : 2;
+    }
+
+    float sliderFraction(carbon::unified::Slider slider, int value) {
+        auto [min, max] = carbon::unified::range(slider);
+        return max > min ? static_cast<float>(value - min) / static_cast<float>(max - min) : 0.f;
+    }
+
+    ccColor3B toColor3B(carbon::unified::RGB color) {
+        return {color.r, color.g, color.b};
+    }
+
+    // What a slider's track runs through. The hue track shows every hue at full saturation and
+    // brightness; the other two run from none to full at the values shown for the rest.
+    std::vector<ccColor3B> sliderGradient(carbon::unified::Slider slider, carbon::unified::Sliders const& shown) {
+        namespace unified = carbon::unified;
+        auto [min, max] = unified::range(slider);
+        auto base = slider == unified::Slider::Hue ? unified::Sliders{} : shown;
+        int steps = carbon::theme::colorSliderSteps;
+        std::vector<ccColor3B> colors;
+        colors.reserve(static_cast<std::size_t>(steps) + 1);
+        for (int i = 0; i <= steps; ++i) {
+            auto sliders = base;
+            unified::set(sliders, slider, min + (max - min) * i / steps);
+            colors.push_back(toColor3B(unified::colorOf(sliders)));
+        }
+        return colors;
+    }
+
+    // The red box shows the color the sliders make, once every one of them is shared.
+    ccColor3B redFill(carbon::unified::Sliders const& shown, std::array<bool, 3> const& shared) {
+        bool all = std::all_of(shared.begin(), shared.end(), [](bool value) { return value; });
+        return all ? toColor3B(carbon::unified::colorOf(shown)) : kPureRed;
+    }
+
     // The object value a field edits; the group fields edit none.
     std::optional<carbon::ObjectValue> objectValue(carbon::Panel::Field field) {
         using Field = carbon::Panel::Field;
@@ -104,6 +201,12 @@ namespace {
             case Field::ControlID: return ObjectValue::ControlID;
             case Field::AddGroup:
             case Field::GroupIDOffset:
+            case Field::BaseHue:
+            case Field::BaseSaturation:
+            case Field::BaseBrightness:
+            case Field::DetailHue:
+            case Field::DetailSaturation:
+            case Field::DetailBrightness:
                 return std::nullopt;
         }
         return std::nullopt;
@@ -112,6 +215,10 @@ namespace {
     carbon::EditorBridge::Range fieldRange(carbon::Panel::Field field) {
         using Field = carbon::Panel::Field;
         if (auto value = objectValue(field)) return carbon::EditorBridge::range(*value);
+        if (auto hsv = hsvField(field)) {
+            auto [min, max] = carbon::unified::range(hsv->slider);
+            return {min, max};
+        }
         if (field == Field::GroupIDOffset) return {0, carbon::EditorBridge::kMaxGroupIDOffset};
         return {carbon::EditorBridge::kMinGroup, carbon::EditorBridge::kMaxGroup};
     }
@@ -146,10 +253,10 @@ namespace {
     }
 }
 
-carbon::Panel::Panel(EditorBridge& bridge) : m_bridge(bridge) {}
+carbon::Panel::Panel(EditorBridge& bridge, UnifiedColors& unified) : m_bridge(bridge), m_unified(unified) {}
 
-carbon::Panel* carbon::Panel::create(EditorBridge& bridge) {
-    auto ret = new Panel(bridge);
+carbon::Panel* carbon::Panel::create(EditorBridge& bridge, UnifiedColors& unified) {
+    auto ret = new Panel(bridge, unified);
     if (ret->init()) {
         ret->autorelease();
         return ret;
@@ -249,16 +356,18 @@ void carbon::Panel::refresh(float dt) {
     if (m_open && m_bridge.isPlaytesting() != m_summary.playtesting) m_dirty = true;
 
     bool newSelection = m_bridge.selectionStamp() != m_stamp;
-    // A drag ends if what it changes went away; while it lasts, only its field shows the value.
-    if (m_drag && (newSelection || m_bridge.isPlaytesting())) this->endDrag();
+    // A drag ends if what it changes went away; while it lasts, only its field (and a color's
+    // slider and box) shows the value.
+    if (this->isDragging() && (newSelection || m_bridge.isPlaytesting())) this->endDrag();
 
     m_pollTimer += dt;
     bool poll = !this->isEditing() && m_pollTimer >= kPollInterval && m_summary.count <= kPollLimit;
-    if (!m_drag && (m_dirty || newSelection || poll)) {
+    if (!this->isDragging() && (m_dirty || newSelection || poll)) {
         m_pollTimer = 0.f;
         // A new selection starts over: nothing typed for the last one carries over.
         if (newSelection) m_refocus.reset();
         auto summary = summarize(m_bridge);
+        summary.unified = m_unified.state();
         if (summary.count == 0) {
             // Nothing selected: the panel slides away, showing the last selection until it's gone.
             m_dirty = false;
@@ -316,6 +425,9 @@ void carbon::Panel::rebuild(bool keepFocus, SelectionSummary summary) {
     m_buttons.clear();
     m_chips.clear();
     m_checkBoxes.clear();
+    m_swatches.clear();
+    m_colorRows.clear();
+    m_colorViews = {};
     m_tooltipChip = nullptr;
     m_tooltip->hide();
 
@@ -405,12 +517,136 @@ void carbon::Panel::addGroupsSection() {
 
 void carbon::Panel::addColorsSection() {
     this->addSection("Colors");
+    switch (m_summary.unified) {
+        case UnifiedColors::State::Off:
+            this->addDefaultColors();
+            return;
+        case UnifiedColors::State::NeedsSetup:
+            this->addDefaultColors();
+            this->addHint("This level already uses color channels 1 to 4, so Unified Colors is off for it.");
+            this->addButtonRow({this->makeButton("Set up unified colors", [this] { this->confirmColorSetup(); })});
+            return;
+        case UnifiedColors::State::Active:
+            break;
+    }
+
+    // A color on any other channel can't be shown this way: vanilla's popups still edit it.
+    if (m_summary.otherColors > 0) {
+        auto what = m_summary.count == 1
+            ? std::string("this object uses another color channel")
+            : fmt::format("{} of the selected objects use other color channels", m_summary.otherColors);
+        this->addHint(fmt::format(
+            "Not compatible with Unified Colors: {}. To go back to the default colors, turn off Use unified colors in Carbon's settings.",
+            what
+        ));
+        this->addColorPopupButtons();
+        return;
+    }
+
+    bool first = true;
+    for (auto part : {ColorPart::Base, ColorPart::Detail}) {
+        if (m_summary.color(part).changeable == 0) continue;
+        if (!first) m_cursor -= theme::colorPartGap;
+        first = false;
+        this->addColorPart(part);
+    }
+}
+
+void carbon::Panel::addDefaultColors() {
     if (m_summary.base.changeable > 0) this->addTextRow("Base", colorText(m_summary.base));
     if (m_summary.detail.changeable > 0) this->addTextRow("Detail", colorText(m_summary.detail));
+    this->addColorPopupButtons();
+}
+
+void carbon::Panel::addColorPopupButtons() {
     this->addButtonRow({
         this->makeButton("Edit colors", [this] { this->openPopup(EditorPopup::Colors); }, m_summary.canEditColors),
         this->makeButton("Live edit", [this] { this->openPopup(EditorPopup::LiveColors); }),
     });
+}
+
+void carbon::Panel::addColorPart(ColorPart part) {
+    auto const& color = m_summary.color(part);
+    auto& view = m_colorViews[colorIndex(part)];
+    bool live = !m_summary.playtesting;
+    // Light Background and the player colors are set colors: nothing above them applies.
+    bool fixed = color.fixed() > 0;
+
+    for (auto slider : unified::kSliders) {
+        auto value = color.slider(slider);
+        view.shared[sliderIndex(slider)] = value.has_value();
+        unified::set(view.shown, slider, value.value_or(unified::get(unified::Sliders{}, slider)));
+    }
+
+    // The bases: red, which the sliders color, and black.
+    float middle = m_cursor - theme::panelRowHeight / 2.f;
+    auto label = this->makeLabel(part == ColorPart::Base ? "Base" : "Detail", theme::bodyText, theme::textPrimary);
+    label->setAnchorPoint({0.f, 0.5f});
+    label->setPosition({0.f, middle});
+    view.red = this->makeSwatch(redFill(view.shown, view.shared), [this, part] { this->pickBase(part, false); }, !fixed);
+    view.black = this->makeSwatch(kPureBlack, [this, part] { this->pickBase(part, true); }, !fixed);
+    float swatchBottom = middle - theme::swatchHeight / 2.f;
+    view.black->setPosition({kContentWidth - theme::swatchWidth, swatchBottom});
+    view.red->setPosition({kContentWidth - 2 * theme::swatchWidth - theme::swatchGap, swatchBottom});
+    view.red->setPicked(color.red == color.changeable);
+    view.black->setPicked(color.black == color.changeable);
+    m_cursor -= theme::panelRowHeight;
+
+    // Hue, saturation and brightness apply to red only (or a color with nothing picked yet, which
+    // they move onto red). Black stays black.
+    float labelWidth = 0.f;
+    for (auto slider : unified::kSliders) {
+        auto probe = Label::create(sliderName(slider), theme::fontRegular);
+        probe->setScale(theme::bodyText / theme::fontEm);
+        labelWidth = std::max(labelWidth, probe->getScaledContentSize().width);
+    }
+    bool slidersOn = live && !fixed && color.black == 0;
+    for (auto slider : unified::kSliders) this->addColorSliderRow(part, slider, labelWidth, slidersOn);
+
+    std::size_t picks = color.red + color.black + color.unset;
+    auto blending = color.blending == 0 ? CheckBox::State::Off
+        : color.blending == picks ? CheckBox::State::On
+        : CheckBox::State::Mixed;
+    auto fixedState = [&color](std::size_t holders) {
+        return holders == 0 ? CheckBox::State::Off
+            : holders == color.changeable ? CheckBox::State::On
+            : CheckBox::State::Mixed;
+    };
+    this->addToggles({
+        {"Blending", blending, live && !fixed, [this, part] { this->toggleBlending(part); }},
+        {"Light Background", fixedState(color.lightBG), live, [this, part] { this->toggleFixed(part, unified::kLightBG); }},
+        {"Player Color 1", fixedState(color.player1), live, [this, part] { this->toggleFixed(part, unified::kPlayer1); }},
+        {"Player Color 2", fixedState(color.player2), live, [this, part] { this->toggleFixed(part, unified::kPlayer2); }},
+    });
+}
+
+void carbon::Panel::addColorSliderRow(ColorPart part, unified::Slider slider, float labelWidth, bool enabled) {
+    auto const& view = m_colorViews[colorIndex(part)];
+    auto value = m_summary.color(part).slider(slider);
+
+    m_cursor -= theme::panelRowGap / 2.f;
+    float middle = m_cursor - theme::panelRowHeight / 2.f;
+    auto text = this->makeLabel(sliderName(slider), theme::bodyText, enabled ? theme::textPrimary : theme::textDisabled);
+    text->setAnchorPoint({0.f, 0.5f});
+    text->setPosition({0.f, middle});
+
+    // The value at the right end, which drags and takes typing like the panel's other numbers.
+    auto [min, max] = unified::range(slider);
+    auto field = this->makeField(fieldFor(part, slider), value, min, max, theme::hsvFieldWidth, kMixed, true, sliderDecimals(slider));
+    field->setEnabled(enabled);
+    field->setPosition({kContentWidth - theme::hsvFieldWidth, middle - theme::panelFieldHeight / 2.f});
+
+    float left = labelWidth + theme::colorSliderGap;
+    float width = std::max(theme::colorSliderGap, kContentWidth - theme::hsvFieldWidth - theme::colorSliderGap - left);
+    auto widget = ColorSlider::create(width);
+    widget->setPosition({left, middle - theme::panelFieldHeight / 2.f});
+    widget->setGradient(sliderGradient(slider, view.shown));
+    widget->setFraction(value ? std::optional<float>(sliderFraction(slider, *value)) : std::nullopt);
+    widget->setEnabled(enabled);
+    m_content->addChild(widget);
+    m_colorRows.push_back({part, slider, widget});
+
+    m_cursor -= theme::panelRowHeight + theme::panelRowGap / 2.f;
 }
 
 void carbon::Panel::addLayersSection() {
@@ -581,21 +817,31 @@ carbon::NumberField* carbon::Panel::addFieldRow(std::string const& label, Field 
 }
 
 void carbon::Panel::addCheckBoxes(std::vector<std::pair<ObjectFlag, char const*>> const& flags) {
-    // Two to a row; one whose label doesn't fit half the row takes a row of its own.
-    float column = kContentWidth / 2.f;
-    bool rowOpen = false;  // a box sits in the left half of the current row
+    std::vector<Toggle> toggles;
     for (auto const& [flag, text] : flags) {
-        auto box = CheckBox::create(text, [this, flag] { this->toggleFlag(flag); });
         auto holders = m_summary.flags[static_cast<std::size_t>(flag)];
         auto applicable = this->flagHolders(flag);
-        box->setState(
-            holders == 0 ? CheckBox::State::Off
-                : holders == applicable ? CheckBox::State::On
-                : CheckBox::State::Mixed
-        );
-        box->setEnabled(!m_summary.playtesting);
-        bool wide = box->getContentSize().width > column - theme::checkBoxGap;
-        if (rowOpen && !wide) {
+        auto state = holders == 0 ? CheckBox::State::Off
+            : holders == applicable ? CheckBox::State::On
+            : CheckBox::State::Mixed;
+        toggles.push_back({text, state, !m_summary.playtesting, [this, flag] { this->toggleFlag(flag); }});
+    }
+    this->addToggles(toggles);
+}
+
+void carbon::Panel::addToggles(std::vector<Toggle> const& toggles) {
+    // Two to a row. A box whose label doesn't fit the left half takes a row of its own, unless it
+    // fits the right half next to the box before it.
+    float column = kContentWidth / 2.f;
+    bool rowOpen = false;  // a box sits in the left half of the current row
+    for (auto const& toggle : toggles) {
+        auto box = CheckBox::create(toggle.text, toggle.onClick);
+        box->setState(toggle.state);
+        box->setEnabled(toggle.enabled);
+        float width = box->getContentSize().width;
+        bool fitsLeft = width <= column - theme::checkBoxGap;
+        bool fitsRight = width <= kContentWidth - column;
+        if (rowOpen && fitsRight) {
             box->setPosition({column, m_cursor - theme::panelRowHeight});
             m_cursor -= theme::panelRowHeight;
             rowOpen = false;
@@ -603,8 +849,8 @@ void carbon::Panel::addCheckBoxes(std::vector<std::pair<ObjectFlag, char const*>
         else {
             if (rowOpen) m_cursor -= theme::panelRowHeight;
             box->setPosition({0.f, m_cursor - theme::panelRowHeight});
-            if (wide) m_cursor -= theme::panelRowHeight;
-            rowOpen = !wide;
+            if (!fitsLeft) m_cursor -= theme::panelRowHeight;
+            rowOpen = fitsLeft;
         }
         m_menu->addChild(box);
         m_checkBoxes.push_back(box);
@@ -634,13 +880,22 @@ carbon::TextButton* carbon::Panel::makeButton(std::string const& text, std::func
     return button;
 }
 
-carbon::NumberField* carbon::Panel::makeField(Field field, std::optional<int> value, int min, int max, float width, std::string placeholder, bool confirmOnBlur) {
+carbon::ColorSwatch* carbon::Panel::makeSwatch(ccColor3B fill, std::function<void()> onClick, bool enabled) {
+    auto swatch = ColorSwatch::create(fill, std::move(onClick));
+    swatch->setEnabled(enabled && !m_summary.playtesting);
+    m_menu->addChild(swatch);
+    m_swatches.push_back(swatch);
+    return swatch;
+}
+
+carbon::NumberField* carbon::Panel::makeField(Field field, std::optional<int> value, int min, int max, float width, std::string placeholder, bool confirmOnBlur, int decimals) {
     NumberField::Options options;
     options.width = width;
     options.min = min;
     options.max = max;
     options.placeholder = std::move(placeholder);
     options.confirmOnBlur = confirmOnBlur;
+    options.decimals = decimals;
     auto widget = NumberField::create(std::move(options), [this, field](int typed) {
         this->onFieldConfirmed(field, typed);
     });
@@ -669,6 +924,14 @@ void carbon::Panel::onFieldConfirmed(Field field, int value) {
     if (!this->selectionUnchanged()) return;
     if (auto objectField = objectValue(field)) {
         m_bridge.setValue(m_bridge.selection(), *objectField, value);
+    }
+    else if (auto hsv = hsvField(field)) {
+        auto slider = hsv->slider;
+        m_bridge.editColor(m_bridge.selection(), hsv->part, [slider, value](ObjectColor const& color) {
+            auto sliders = unified::slidersOf(color.state);
+            unified::set(sliders, slider, value);
+            return unified::withSliders(color, sliders);
+        });
     }
     else if (field == Field::GroupIDOffset) {
         m_bridge.setGroupIDOffset(value);
@@ -724,6 +987,66 @@ void carbon::Panel::openPopup(EditorPopup popup) {
     m_bridge.open(popup);
 }
 
+void carbon::Panel::editColor(ColorPart part, EditorBridge::ColorChange const& change) {
+    if (!this->selectionUnchanged()) return;
+    m_bridge.editColor(m_bridge.selection(), part, change);
+    m_dirty = true;
+}
+
+void carbon::Panel::pickBase(ColorPart part, bool black) {
+    this->editColor(part, black ? EditorBridge::ColorChange(unified::pickBlack) : EditorBridge::ColorChange(unified::pickRed));
+}
+
+void carbon::Panel::toggleBlending(ColorPart part) {
+    // Every color gets blending, unless they all have it already.
+    auto const& color = m_summary.color(part);
+    std::size_t picks = color.red + color.black + color.unset;
+    bool on = !(picks > 0 && color.blending == picks);
+    this->editColor(part, [on](ObjectColor const& current) { return unified::withBlending(current, on); });
+}
+
+void carbon::Panel::toggleFixed(ColorPart part, int channel) {
+    // Every color takes the channel, unless they all have it already: then they go back to red.
+    auto const& color = m_summary.color(part);
+    std::size_t holders = channel == unified::kPlayer1 ? color.player1
+        : channel == unified::kPlayer2 ? color.player2
+        : color.lightBG;
+    bool allOn = holders == color.changeable;
+    this->editColor(part, [allOn, channel](ObjectColor const& current) {
+        return allOn ? unified::dropFixed(current) : unified::pickFixed(current, channel);
+    });
+}
+
+void carbon::Panel::confirmColorSetup() {
+    WeakRef<Panel> self(this);
+    createQuickPopup(
+        "Unified Colors",
+        "Set channels 1 to 4 to red, red with blending, black and black with blending? "
+        "Objects already on them change color, and undo can't take this back.",
+        "Cancel", "Set up",
+        [self](FLAlertLayer*, bool setUp) {
+            auto panel = self.lock();
+            if (!setUp || !panel) return;
+            panel->m_unified.setUp();
+            panel->m_dirty = true;
+        }
+    );
+}
+
+void carbon::Panel::previewColor(ColorPart part, unified::Slider slider, std::optional<int> value) {
+    auto& view = m_colorViews[colorIndex(part)];
+    view.shared[sliderIndex(slider)] = value.has_value();
+    if (value) unified::set(view.shown, slider, *value);
+    if (view.red) view.red->setFill(redFill(view.shown, view.shared));
+    for (auto const& row : m_colorRows) {
+        if (row.part != part) continue;
+        row.widget->setGradient(sliderGradient(row.slider, view.shown));
+        if (row.slider == slider) {
+            row.widget->setFraction(value ? std::optional<float>(sliderFraction(slider, *value)) : std::nullopt);
+        }
+    }
+}
+
 void carbon::Panel::onChipClicked(GroupChip* chip) {
     if (!m_hasHoverPoint || !this->selectionUnchanged()) return;
     bool onCross = chip->crossRect().containsPoint(chip->convertToNodeSpace(m_hoverPoint));
@@ -759,7 +1082,7 @@ bool carbon::Panel::beginDrag(Field field) {
     if (field == Field::AddGroup || !widget || !widget->isEnabled() || !this->selectionUnchanged()) return false;
     // A field being typed in stops first, keeping what was typed.
     this->confirmEdit();
-    if (auto value = objectValue(field)) m_bridge.beginDrag(m_bridge.selection());
+    if (objectValue(field) || hsvField(field)) m_bridge.beginDrag(m_bridge.selection());
     m_drag = Drag{field, widget->value(), 0};
     this->setTooltipChip(nullptr);
     return true;
@@ -781,6 +1104,21 @@ void carbon::Panel::dragTo(float distance, bool fast) {
         return;
     }
 
+    if (auto hsv = hsvField(m_drag->field)) {
+        auto slider = hsv->slider;
+        m_bridge.dragColor(hsv->part, [slider, offset](ObjectColor const& color) {
+            auto sliders = unified::slidersOf(color.state);
+            unified::set(sliders, slider, unified::get(sliders, slider) + offset);
+            return unified::withSliders(color, sliders);
+        });
+        // Colors that shared a value show the new one; colors that differed show how far each moved.
+        std::optional<int> shared;
+        if (m_drag->start) shared = std::clamp(*m_drag->start + offset, range.min, range.max);
+        if (widget) widget->showText(shared ? widget->format(*shared) : widget->format(offset, true));
+        this->previewColor(hsv->part, slider, shared);
+        return;
+    }
+
     m_bridge.dragValue(*objectValue(m_drag->field), offset);
     if (!widget) return;
     // Objects that shared a value show the new one; objects that differed show how far each moved.
@@ -789,10 +1127,56 @@ void carbon::Panel::dragTo(float distance, bool fast) {
 }
 
 void carbon::Panel::endDrag() {
+    if (m_sliderDrag) {
+        m_sliderDrag.reset();
+        m_bridge.endDrag();
+        m_dirty = true;
+    }
     if (!m_drag) return;
-    if (objectValue(m_drag->field)) m_bridge.endDrag();
+    if (objectValue(m_drag->field) || hsvField(m_drag->field)) m_bridge.endDrag();
     m_drag.reset();
     m_dirty = true;
+}
+
+std::optional<std::size_t> carbon::Panel::sliderAt(CCPoint screenPoint) {
+    if (!this->contains(screenPoint)) return std::nullopt;
+    for (std::size_t i = 0; i < m_colorRows.size(); ++i) {
+        if (screenRect(m_colorRows[i].widget).containsPoint(screenPoint)) return i;
+    }
+    return std::nullopt;
+}
+
+bool carbon::Panel::beginSlider(std::size_t slider, float screenX) {
+    if (slider >= m_colorRows.size() || this->isDragging()) return false;
+    auto row = m_colorRows[slider];
+    if (!row.widget->isEnabled() || !this->selectionUnchanged()) return false;
+    // A field being typed in stops first, keeping what was typed.
+    this->confirmEdit();
+    m_bridge.beginDrag(m_bridge.selection());
+    m_sliderDrag = SliderDrag{row.part, row.slider, row.widget, std::nullopt};
+    this->setTooltipChip(nullptr);
+    this->dragSlider(screenX);
+    return true;
+}
+
+void carbon::Panel::dragSlider(float screenX) {
+    if (!m_sliderDrag) return;
+    auto part = m_sliderDrag->part;
+    auto slider = m_sliderDrag->slider;
+    auto [min, max] = unified::range(slider);
+    float fraction = m_sliderDrag->widget->fractionAt(screenX);
+    int value = min + static_cast<int>(std::lround(fraction * static_cast<float>(max - min)));
+    if (m_sliderDrag->value == value) return;
+    m_sliderDrag->value = value;
+
+    // Every selected color gets the value, red ones and ones with nothing picked yet alike.
+    m_bridge.dragColor(part, [slider, value](ObjectColor const& color) {
+        auto sliders = unified::slidersOf(color.state);
+        unified::set(sliders, slider, value);
+        return unified::withSliders(color, sliders);
+    });
+    if (auto field = this->findField(fieldFor(part, slider))) field->showText(field->format(value));
+    this->previewColor(part, slider, value);
 }
 
 std::vector<carbon::ContextMenu::Item> carbon::Panel::menuItemsAt(CCPoint screenPoint) {
@@ -893,6 +1277,12 @@ void carbon::Panel::updateHover() {
     for (auto box : m_checkBoxes) {
         box->setHovered(inside && box->boundingBox().containsPoint(local));
     }
+    for (auto swatch : m_swatches) {
+        swatch->setHovered(inside && swatch->boundingBox().containsPoint(local));
+    }
+    for (auto const& row : m_colorRows) {
+        row.widget->setHovered(inside && screenRect(row.widget).containsPoint(m_hoverPoint));
+    }
     for (auto const& [field, widget] : m_fields) {
         widget->setHovered(inside && screenRect(widget).containsPoint(m_hoverPoint));
     }
@@ -904,7 +1294,7 @@ void carbon::Panel::updateHover() {
         chip->setHover(over, overCross);
         if (over) hovered = chip;
     }
-    if (hovered != m_tooltipChip && !m_drag) this->setTooltipChip(hovered);
+    if (hovered != m_tooltipChip && !this->isDragging()) this->setTooltipChip(hovered);
 }
 
 void carbon::Panel::setTooltipChip(GroupChip* chip) {

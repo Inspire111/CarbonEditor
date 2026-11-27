@@ -117,6 +117,21 @@ namespace carbon::theme {
     constexpr float checkMarkStroke = 0.4f;      // half the width of the tick's lines
     constexpr float parentChipOutline = 0.5f;    // the accent outline of a group parent's chip
 
+    // The Colors section with Unified Colors.
+    constexpr float swatchWidth = 16.f;          // the red and black base boxes
+    constexpr float swatchHeight = 9.f;
+    constexpr float swatchGap = 2.f;
+    constexpr float swatchOutline = 0.75f;       // the picked box's accent outline
+    constexpr float colorPartGap = 3.f;          // above the Detail block, below Base
+    constexpr float colorSliderHeight = 4.f;     // a slider's track
+    constexpr float colorSliderKnobWidth = 1.5f;
+    constexpr float colorSliderKnobOverhang = 1.5f;  // the knob reaches this far above and below the track
+    constexpr int colorSliderSteps = 36;         // a track's gradient is drawn in this many bands
+    constexpr float colorSliderGap = 3.f;        // between a slider row's label, track and value
+    constexpr float hsvFieldWidth = 17.f;
+    constexpr float disabledColorOpacity = 0.3f; // a greyed-out box or track
+    constexpr ccColor3B colorSliderKnob{0xF2, 0xF2, 0xF2};
+
     // Dragging a number in the panel changes it by one per this many points, ten with Shift.
     constexpr float scrubPointsPerStep = 3.f;
     constexpr float scrubThreshold = 2.f;        // points the mouse moves before a press is a drag

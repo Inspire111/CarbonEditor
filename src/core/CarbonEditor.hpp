@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/EditorBridge.hpp"
+#include "core/UnifiedColors.hpp"
 #include "data/ObjectCatalog.hpp"
 #include "data/SearchIndex.hpp"
 
@@ -29,6 +30,8 @@ namespace carbon {
         void onEditorReady();
 
         ObjectCatalog const& catalog() const { return m_catalog; }
+        // Unified Colors for this editor session.
+        UnifiedColors& unifiedColors() { return m_unifiedColors; }
         // Reads vanilla's build tabs again (saving an object changes the custom tab). True if the
         // catalog changed; the search index is rebuilt when its objects did.
         bool refreshCatalog();
@@ -50,6 +53,7 @@ namespace carbon {
         void buildCatalog();
 
         EditorBridge m_bridge;
+        UnifiedColors m_unifiedColors;
         Shell* m_shell;         // child of the EditorUI
         LassoOverlay* m_lasso;  // child of the EditorUI
         std::unique_ptr<HitTest> m_hitTest;

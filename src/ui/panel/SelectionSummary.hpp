@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ObjectState.hpp"
+#include "core/UnifiedColors.hpp"
 
 #include <array>
 #include <cstddef>
@@ -53,10 +54,33 @@ namespace carbon {
             std::optional<int> channel;
             std::size_t defaults = 0;  // of those, how many use their default channel
             std::size_t hsv = 0;       // and how many have an HSV adjustment
+
+            // Unified Colors: how many are on each pick (unified::Kind), and how many blend.
+            std::size_t unset = 0;
+            std::size_t red = 0;
+            std::size_t black = 0;
+            std::size_t player1 = 0;
+            std::size_t player2 = 0;
+            std::size_t lightBG = 0;
+            std::size_t other = 0;
+            std::size_t blending = 0;
+            // The slider values every color on red or still unset shares, where they do.
+            std::optional<int> hue;
+            std::optional<int> saturation;
+            std::optional<int> brightness;
+
+            std::size_t fixed() const { return player1 + player2 + lightBG; }
+            std::optional<int> slider(unified::Slider which) const;
+
             bool operator==(Color const&) const = default;
         };
         Color base;
         Color detail;
+        Color const& color(ColorPart part) const { return part == ColorPart::Base ? base : detail; }
+        // Selected objects with a color on a channel Unified Colors doesn't use.
+        std::size_t otherColors = 0;
+        // How the open level takes Unified Colors; the panel sets it.
+        UnifiedColors::State unified = UnifiedColors::State::Off;
 
         // Whether vanilla's color popup would open for the selection.
         bool canEditColors = false;

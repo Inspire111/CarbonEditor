@@ -98,14 +98,32 @@ namespace {
         return std::find(values.begin(), values.end(), value) != values.end();
     }
 
-    carbon::ObjectColor describeColor(GJSpriteColor* color, bool changeable) {
-        carbon::ObjectColor result;
-        if (!color) return result;
-        result.changeable = changeable;
-        result.channel = color->getColorMode();
-        result.isDefault = color->m_colorID == 0 || color->m_colorID == color->m_defaultColorID;
-        result.hsv = color->m_usesHSV;
-        return result;
+    // The highest channel vanilla keeps (GJSpriteColor's channels are clamped to 0 to 1101).
+    constexpr int kMaxChannel = 1101;
+
+    // The pulse trigger, which aims at a channel or at a group (m_pulseTargetType 0 or 1).
+    constexpr int kPulseTrigger = 1006;
+    constexpr int kPulseTargetsChannel = 0;
+    // The color triggers that aim at a channel of their choice (the color trigger, and the old Col1
+    // to Col4 triggers); EffectGameObject::getTargetColorIndex gives the channel.
+    constexpr std::array<int, 5> kColorTriggers{899, 221, 717, 718, 743};
+
+    carbon::ColorState readColor(GJSpriteColor const* color) {
+        carbon::ColorState state;
+        if (!color) return state;
+        state.channel = color->m_colorID;
+        state.hue = color->m_hsv.h;
+        state.saturation = color->m_hsv.s;
+        state.brightness = color->m_hsv.v;
+        state.absoluteSaturation = color->m_hsv.absoluteSaturation;
+        state.absoluteBrightness = color->m_hsv.absoluteBrightness;
+        return state;
+    }
+
+    // A channel the player may pick for the color: vanilla's canChangeMainColor and
+    // canChangeSecondaryColor test the same.
+    bool canPickChannel(GJSpriteColor const* color) {
+        return color && color->m_defaultColorID != 0;
     }
 
     bool canChangeColors(GameObject* object) {
@@ -769,7 +787,148 @@ carbon::ObjectState carbon::EditorBridge::readState(GameObject* object) const {
         auto field = flagField(object, static_cast<ObjectFlag>(i));
         state.flags[i] = field && *field;
     }
+    for (auto part : {ColorPart::Base, ColorPart::Detail}) {
+        auto color = this->spriteColor(object, part);
+        if (!canPickChannel(color)) continue;
+        (part == ColorPart::Base ? state.base : state.detail) = readColor(color);
+    }
     return state;
+}
+
+GJSpriteColor* carbon::EditorBridge::spriteColor(GameObject* object, ColorPart part) const {
+    // Vanilla's color popup asks this which of the object's colors is Base and which is Detail
+    // (read from the 2.2091 binary). It reads the base color, which a few objects don't have.
+    if (!object || !object->m_baseColor) return nullptr;
+    return object->getRelativeSpriteColor(part == ColorPart::Base ? 1 : 2);
+}
+
+carbon::ObjectColor carbon::EditorBridge::colorFacts(GameObject* object, ColorPart part) const {
+    auto color = this->spriteColor(object, part);
+    if (!color) return {};
+    return describeColor(readColor(color), color->m_defaultColorID, canPickChannel(color));
+}
+
+void carbon::EditorBridge::writeColor(GameObject* object, ColorPart part, ColorState const& from, ColorState const& to) {
+    auto color = this->spriteColor(object, part);
+    // An edit that leaves the color as it is doesn't make the editor refile the object either.
+    if (!canPickChannel(color) || from == to) return;
+    // What the color popup writes (read from the 2.2091 binary): updateSelected sets the channel,
+    // hsvPopupClosed the HSV. The editor draws both from these fields every frame.
+    if (from.channel != to.channel) color->m_colorID = std::clamp(to.channel, 0, kMaxChannel);
+    if (!from.sameHSV(to)) {
+        color->m_hsv = cocos2d::cchsv(to.hue, to.saturation, to.brightness, to.absoluteSaturation, to.absoluteBrightness);
+    }
+    object->updateHSVState();
+    // updateSelected flags this, so the editor moves the object to the batch for its blending.
+    object->m_updateParents = true;
+}
+
+void carbon::EditorBridge::editColor(std::vector<GameObject*> const& objects, ColorPart part, ColorChange const& change) {
+    this->editObjects(objects, [this, part, &change](GameObject* object) {
+        auto color = this->colorFacts(object, part);
+        if (!color.changeable) return;
+        this->writeColor(object, part, color.state, change(color));
+    });
+}
+
+void carbon::EditorBridge::dragColor(ColorPart part, ColorChange const& change) {
+    if (!m_dragging) return;
+    for (auto& [object, before] : m_drag) {
+        auto color = this->spriteColor(object.data(), part);
+        if (!canPickChannel(color)) continue;
+        // From the color before the drag, so each move replaces the last one.
+        auto start = describeColor(before.color(part), color->m_defaultColorID, true);
+        this->writeColor(object.data(), part, readColor(color), change(start));
+    }
+}
+
+GJEffectManager* carbon::EditorBridge::levelColors() const {
+    // The level's own channels, as its Edit Level colors set them and the level saves them. The
+    // editor draws with a copy of them, which it makes again every frame.
+    auto settings = m_ui->m_editorLayer->m_levelSettings;
+    return settings ? settings->m_effectManager : nullptr;
+}
+
+namespace {
+    // The level's channel, or null when the level never set it (getColorAction would make it).
+    ColorAction* existingChannel(GJEffectManager* colors, int channel) {
+        if (!colors || channel < 0) return nullptr;
+        auto const& actions = colors->m_colorActionVector;
+        if (static_cast<std::size_t>(channel) >= actions.size()) return nullptr;
+        return actions[channel];
+    }
+}
+
+bool carbon::EditorBridge::channelIs(int channel, ChannelColor const& color) const {
+    auto colors = this->levelColors();
+    if (!colors) return false;
+    auto action = existingChannel(colors, channel);
+    // One the level never set is GD's plain white (ColorAction::create).
+    if (!action) return color == ChannelColor{};
+    auto const& from = action->m_fromColor;
+    return from.r == color.r && from.g == color.g && from.b == color.b
+        && action->m_blending == color.blending
+        && action->m_playerColor <= 0
+        && action->m_copyID == 0
+        && std::abs(action->m_fromOpacity - 1.f) < 0.001f;
+}
+
+bool carbon::EditorBridge::isChannelUnset(int channel) const {
+    return this->channelIs(channel, ChannelColor{});
+}
+
+void carbon::EditorBridge::setChannel(int channel, ChannelColor const& color) {
+    auto colors = this->levelColors();
+    if (!colors) return;
+    // getColorAction makes the channel when the level has none, as vanilla's channel list does
+    // when it opens one (GJColorSetupLayer::onColor). ColorSelectPopup writes the color as
+    // m_fromColor, and its player color toggles leave 0 for none.
+    auto action = colors->getColorAction(channel);
+    if (!action) return;
+    bool blendingChanged = action->m_blending != color.blending;
+    action->m_fromColor = cocos2d::ccc3(color.r, color.g, color.b);
+    action->m_blending = color.blending;
+    if (action->m_playerColor > 0) action->m_playerColor = 0;
+    action->m_fromOpacity = 1.f;
+    action->m_copyID = 0;
+    action->m_copyHSV = cocos2d::cchsv(0.f, 1.f, 1.f, false, false);
+    action->m_copyOpacity = false;
+    if (!blendingChanged) return;
+
+    // Blended and plain objects draw in different batches: the objects on the channel move.
+    for (auto object : CCArrayExt<GameObject*>(m_ui->m_editorLayer->m_objects)) {
+        if (!object) continue;
+        bool onIt = (object->m_baseColor && object->m_baseColor->getColorMode() == channel)
+            || (object->m_detailColor && object->m_detailColor->getColorMode() == channel);
+        if (onIt) object->m_updateParents = true;
+    }
+}
+
+unsigned carbon::EditorBridge::channelsInUse(int first, int last) const {
+    unsigned used = 0;
+    auto mark = [&](int channel) {
+        if (channel >= first && channel <= last && channel - first < 32) used |= 1u << (channel - first);
+    };
+    for (auto object : CCArrayExt<GameObject*>(m_ui->m_editorLayer->m_objects)) {
+        if (!object) continue;
+        if (object->m_baseColor) mark(object->m_baseColor->getColorMode());
+        if (object->m_detailColor) mark(object->m_detailColor->getColorMode());
+        auto trigger = triggerOf(object);
+        if (!trigger) continue;
+        bool colorTrigger = object->m_isColorTrigger
+            || std::find(kColorTriggers.begin(), kColorTriggers.end(), object->m_objectID) != kColorTriggers.end();
+        if (colorTrigger) mark(trigger->getTargetColorIndex());
+        if (object->m_objectID == kPulseTrigger && trigger->m_pulseTargetType == kPulseTargetsChannel) {
+            mark(trigger->m_targetGroupID);
+        }
+        mark(trigger->m_copyColorID);
+    }
+    if (auto colors = this->levelColors()) {
+        for (auto action : colors->m_colorActionVector) {
+            if (action) mark(action->m_copyID);
+        }
+    }
+    return used;
 }
 
 carbon::ObjectFacts carbon::EditorBridge::facts(GameObject* object) const {
@@ -784,8 +943,8 @@ carbon::ObjectFacts carbon::EditorBridge::facts(GameObject* object) const {
     facts.zLayer = static_cast<int>(object->getObjectZLayer());
     facts.zOrder = object->getObjectZOrder();
     facts.zLayerFixed = object->m_zFixedZLayer;
-    facts.base = describeColor(object->m_baseColor, object->m_baseColor && object->canChangeMainColor());
-    facts.detail = describeColor(object->m_detailColor, object->canChangeSecondaryColor());
+    facts.base = this->colorFacts(object, ColorPart::Base);
+    facts.detail = this->colorFacts(object, ColorPart::Detail);
 
     return facts;
 }
@@ -1052,6 +1211,9 @@ void carbon::EditorBridge::applyChange(GameObject* object, ObjectState const& fr
     if (from.controlID != to.controlID) this->writeValue(object, ObjectValue::ControlID, to.controlID);
     for (std::size_t i = 0; i < kObjectFlagCount; ++i) {
         if (from.flags[i] != to.flags[i]) this->writeFlag(object, static_cast<ObjectFlag>(i), to.flags[i]);
+    }
+    for (auto part : {ColorPart::Base, ColorPart::Detail}) {
+        if (from.color(part) != to.color(part)) this->writeColor(object, part, from.color(part), to.color(part));
     }
     object->m_updateParents = true;
 }

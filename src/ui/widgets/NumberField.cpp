@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdlib>
 
 using namespace geode::prelude;
@@ -20,6 +21,12 @@ namespace {
         std::size_t digits = 1;
         for (int rest = std::abs(value) / 10; rest > 0; rest /= 10) ++digits;
         return digits;
+    }
+
+    int unitsPerWhole(int decimals) {
+        int units = 1;
+        for (int i = 0; i < decimals; ++i) units *= 10;
+        return units;
     }
 }
 
@@ -62,8 +69,16 @@ bool carbon::NumberField::init(Options options, std::function<void(int)> onConfi
     m_input->setCaretColor(toColor4B(theme::accent));
     m_input->setSelectionColor(toColor4B(theme::accent, 2 * theme::accentSoftOpacity));
     bool negative = m_options.min < 0;
-    m_input->setCommonFilter(negative ? CommonFilter::Int : CommonFilter::Uint);
-    m_input->setMaxCharCount(std::max(digitCount(m_options.min), digitCount(m_options.max)) + (negative ? 1 : 0));
+    if (m_options.decimals > 0) {
+        m_input->setCommonFilter(negative ? CommonFilter::Float : CommonFilter::UFloat);
+        int units = unitsPerWhole(m_options.decimals);
+        auto whole = std::max(digitCount(m_options.min / units), digitCount(m_options.max / units));
+        m_input->setMaxCharCount(whole + 1 + static_cast<std::size_t>(m_options.decimals) + (negative ? 1 : 0));
+    }
+    else {
+        m_input->setCommonFilter(negative ? CommonFilter::Int : CommonFilter::Uint);
+        m_input->setMaxCharCount(std::max(digitCount(m_options.min), digitCount(m_options.max)) + (negative ? 1 : 0));
+    }
     m_input->setFocusCallback([this](TextInput::FocusState state) {
         this->onFocusChanged(state == TextInput::FocusState::Focused);
     });
@@ -97,7 +112,20 @@ void carbon::NumberField::setValue(std::optional<int> value) {
 }
 
 void carbon::NumberField::showValue() {
-    m_input->setString(m_value ? std::to_string(*m_value) : std::string());
+    m_input->setString(m_value ? this->format(*m_value) : std::string());
+}
+
+std::string carbon::NumberField::format(int value, bool sign) const {
+    std::string text;
+    if (m_options.decimals <= 0) {
+        text = std::to_string(value);
+    }
+    else {
+        double whole = static_cast<double>(value) / unitsPerWhole(m_options.decimals);
+        text = fmt::format("{:.{}f}", whole, m_options.decimals);
+    }
+    if (sign && value > 0) text = "+" + text;
+    return text;
 }
 
 void carbon::NumberField::showText(std::string const& text) {
@@ -131,9 +159,18 @@ void carbon::NumberField::startEditing() {
 
 std::optional<int> carbon::NumberField::typedValue() const {
     auto const& text = m_input->getString();
+    if (text.empty()) return std::nullopt;
+    if (m_options.decimals > 0) {
+        // "0.5", ".5" and "1" are all fine; the value rounds to the field's unit.
+        double typed = 0.0;
+        auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), typed);
+        if (error != std::errc() || end != text.data() + text.size()) return std::nullopt;
+        auto units = std::llround(typed * unitsPerWhole(m_options.decimals));
+        return static_cast<int>(std::clamp<long long>(units, m_options.min, m_options.max));
+    }
     int value = 0;
     auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (text.empty() || error != std::errc() || end != text.data() + text.size()) return std::nullopt;
+    if (error != std::errc() || end != text.data() + text.size()) return std::nullopt;
     return std::clamp(value, m_options.min, m_options.max);
 }
 
@@ -189,7 +226,7 @@ void carbon::NumberField::step(int delta) {
     if (!m_focused) return;
     int value = this->typedValue().value_or(m_value.value_or(0));
     value = std::clamp(value + delta, m_options.min, m_options.max);
-    auto text = std::to_string(value);
+    auto text = this->format(value);
     m_input->setString(text);
     m_input->setCursorPos(static_cast<int>(text.size()));
 }
