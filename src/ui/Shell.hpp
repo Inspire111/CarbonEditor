@@ -11,10 +11,12 @@ namespace carbon {
     class EditorBridge;
     class LayerBar;
     class LeftRail;
+    class Panel;
 
     // Carbon's screen layout. It hides vanilla's editor UI by moving it into one invisible
     // container (nothing is deleted, and vanilla keeps its pointers), and lays out Carbon's own
-    // UI around the canvas.
+    // UI around the canvas: the rail on the left, the settings panel on the right, and the drawer
+    // along the bottom between them.
     class Shell : public cocos2d::CCNode {
     public:
         static Shell* create(EditorUI* ui, EditorBridge& bridge, CarbonEditor& editor);
@@ -26,6 +28,7 @@ namespace carbon {
 
         ContextMenu* contextMenu() const { return m_contextMenu; }
         Drawer* drawer() const { return m_drawer; }
+        Panel* panel() const { return m_panel; }
 
     private:
         Shell(EditorUI* ui, EditorBridge& bridge, CarbonEditor& editor);
@@ -47,6 +50,7 @@ namespace carbon {
         LayerBar* m_layerBar = nullptr;
         ContextMenu* m_contextMenu = nullptr;
         Drawer* m_drawer = nullptr;
+        Panel* m_panel = nullptr;
         cocos2d::CCSize m_screen;
         cocos2d::CCRect m_canvas;
         std::unordered_set<cocos2d::CCNode*> m_reportedNodes;

@@ -1,10 +1,13 @@
 #include "core/EditorBridge.hpp"
 
+#include "core/PropertyUndo.hpp"
+
 #include <alphalaneous.editor-touch-api/API.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <unordered_set>
 
 using namespace geode::prelude;
 
@@ -83,6 +86,49 @@ namespace {
         if (!list || !button) return;
         if (list->lastObject() == button) list->removeLastObject();
         else list->removeObject(button);
+    }
+
+    // EditorSFXManager actions vanilla plays when it opens its edit popups: Edit Object's, and Edit
+    // Group's, which falls back to Edit Object's when the player has no sound for it.
+    constexpr int kEditObjectSound = 107;
+    constexpr int kEditGroupSound = 108;
+
+    // The Z layers vanilla's Edit Group popup offers (B5 to T4), and 0 for an object's default.
+    constexpr std::array<int, 10> kZLayers{0, -5, -3, -1, 1, 3, 5, 7, 9, 11};
+
+    bool contains(std::vector<int> const& values, int value) {
+        return std::find(values.begin(), values.end(), value) != values.end();
+    }
+
+    carbon::ObjectColor describeColor(GJSpriteColor* color, bool changeable) {
+        carbon::ObjectColor result;
+        if (!color) return result;
+        result.changeable = changeable;
+        result.channel = color->getColorMode();
+        result.isDefault = color->m_colorID == 0 || color->m_colorID == color->m_defaultColorID;
+        result.hsv = color->m_usesHSV;
+        return result;
+    }
+
+    bool canChangeColors(GameObject* object) {
+        return (object->m_baseColor && object->canChangeMainColor()) || object->canChangeSecondaryColor();
+    }
+
+    // Puts the object's own group list in the given order. It must already hold exactly those
+    // groups, so only the order changes; which groups it is in always changes through vanilla.
+    void reorderGroups(GameObject* object, std::vector<int> const& order) {
+        if (!object->m_groups || static_cast<std::size_t>(object->m_groupCount) != order.size()) return;
+        auto& groups = *object->m_groups;
+        std::vector<int> current(groups.begin(), groups.begin() + order.size());
+        if (current == order) return;
+        auto sortedCurrent = current;
+        auto sortedOrder = order;
+        std::sort(sortedCurrent.begin(), sortedCurrent.end());
+        std::sort(sortedOrder.begin(), sortedOrder.end());
+        if (sortedCurrent != sortedOrder) return;
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            groups[i] = static_cast<short>(order[i]);
+        }
     }
 }
 
@@ -627,4 +673,292 @@ std::vector<carbon::EditorBridge::BuildTab> carbon::EditorBridge::buildTabs() co
 
 void carbon::EditorBridge::removeToolbarStrip() {
     m_ui->m_toolbarHeight = 0.f;
+}
+
+std::vector<GameObject*> carbon::EditorBridge::selection() const {
+    std::vector<GameObject*> result;
+    if (m_ui->m_selectedObject) result.push_back(m_ui->m_selectedObject);
+    for (auto object : CCArrayExt<GameObject*>(m_ui->m_selectedObjects)) {
+        if (object && object != m_ui->m_selectedObject) result.push_back(object);
+    }
+    return result;
+}
+
+carbon::ObjectState carbon::EditorBridge::readState(GameObject* object) const {
+    ObjectState state;
+    auto layer = m_ui->m_editorLayer;
+    for (int i = 0; i < object->m_groupCount; ++i) {
+        int group = object->getGroupID(i);
+        if (group <= 0) continue;
+        state.groups.push_back(group);
+        if (layer->isGroupParentOf(object, group)) state.parentGroups.push_back(group);
+    }
+    state.editorLayer = object->m_editorLayer;
+    state.editorLayer2 = object->m_editorLayer2;
+    state.zLayer = static_cast<int>(object->m_zLayer);
+    state.zOrder = object->m_zOrder;
+    return state;
+}
+
+carbon::ObjectFacts carbon::EditorBridge::facts(GameObject* object) const {
+    ObjectFacts facts;
+    facts.objectID = object->m_objectID;
+    facts.trigger = object->m_isTrigger;
+    facts.state = this->readState(object);
+    // What vanilla's Edit Group popup shows: the object's own value, or its default when it has none.
+    facts.zLayer = static_cast<int>(object->getObjectZLayer());
+    facts.zOrder = object->getObjectZOrder();
+    facts.zLayerFixed = object->m_zFixedZLayer;
+    facts.base = describeColor(object->m_baseColor, object->m_baseColor && object->canChangeMainColor());
+    facts.detail = describeColor(object->m_detailColor, object->canChangeSecondaryColor());
+
+    auto set = [&facts](ObjectOption option, bool value) {
+        facts.options[static_cast<std::size_t>(option)] = value;
+    };
+    set(ObjectOption::DontFade, object->m_isDontFade);
+    set(ObjectOption::DontEnter, object->m_isDontEnter);
+    set(ObjectOption::NoEffects, object->m_hasNoEffects);
+    set(ObjectOption::GroupParent, object->m_hasGroupParent);
+    set(ObjectOption::AreaParent, object->m_hasAreaParent);
+    set(ObjectOption::HighDetail, object->m_isHighDetail);
+    set(ObjectOption::NoGlow, object->m_hasNoGlow);
+    set(ObjectOption::NoTouch, object->m_isNoTouch);
+    set(ObjectOption::Passable, object->m_isPassable);
+    set(ObjectOption::Hide, object->m_isHide);
+    set(ObjectOption::NonStickX, object->m_isNonStickX);
+    set(ObjectOption::NonStickY, object->m_isNonStickY);
+    set(ObjectOption::ExtraSticky, object->m_isExtraSticky);
+    set(ObjectOption::IceBlock, object->m_isIceBlock);
+    set(ObjectOption::GripSlope, object->m_isGripSlope);
+    set(ObjectOption::ScaleStick, object->m_isScaleStick);
+    set(ObjectOption::DontBoostX, object->m_isDontBoostX);
+    set(ObjectOption::DontBoostY, object->m_isDontBoostY);
+    set(ObjectOption::NoParticles, object->m_hasNoParticles);
+    set(ObjectOption::NoAudioScale, object->m_hasNoAudioScale);
+    set(ObjectOption::ExtendedCollision, object->m_hasExtendedCollision);
+    return facts;
+}
+
+std::string carbon::EditorBridge::levelName() const {
+    auto level = m_ui->m_editorLayer->m_level;
+    return level ? std::string(level->m_levelName) : std::string();
+}
+
+int carbon::EditorBridge::levelObjectCount() const {
+    return m_ui->m_editorLayer->m_objectCount.value();
+}
+
+void carbon::EditorBridge::addGroup(std::vector<GameObject*> const& objects, int group) {
+    if (group < kMinGroup || group > kMaxGroup) return;
+    auto layer = m_ui->m_editorLayer;
+    this->editObjects(objects, [layer, group](GameObject* object) {
+        // SetGroupIDLayer::addGroupID. The object refuses a group it is already in, or an 11th one,
+        // and only a group it took goes into the level's group lists.
+        if (object->addToGroup(group) == 1) layer->addToGroup(object, group, false);
+    });
+}
+
+void carbon::EditorBridge::removeGroup(std::vector<GameObject*> const& objects, int group) {
+    auto layer = m_ui->m_editorLayer;
+    this->editObjects(objects, [layer, group](GameObject* object) {
+        if (!object->belongsToGroup(group)) return;
+        // Vanilla's popup takes two clicks to remove a group the object is the parent of: the first
+        // only takes the parent away (SetGroupIDLayer::callRemoveFromGroup). Both run here.
+        if (layer->isGroupParentOf(object, group)) layer->removeGroupParent(object, group);
+        object->removeFromGroup(group);
+        layer->removeFromGroup(object, group);
+    });
+}
+
+void carbon::EditorBridge::setEditorLayer(std::vector<GameObject*> const& objects, int layer) {
+    auto value = static_cast<short>(std::clamp(layer, kMinEditorLayer, kMaxEditorLayer));
+    // SetGroupIDLayer::updateEditorLayerID only writes the field.
+    this->editObjects(objects, [value](GameObject* object) {
+        object->m_editorLayer = value;
+    });
+}
+
+void carbon::EditorBridge::setEditorLayer2(std::vector<GameObject*> const& objects, int layer) {
+    auto value = static_cast<short>(std::clamp(layer, kMinEditorLayer, kMaxEditorLayer));
+    this->editObjects(objects, [value](GameObject* object) {
+        object->m_editorLayer2 = value;
+    });
+}
+
+void carbon::EditorBridge::setZLayer(std::vector<GameObject*> const& objects, int zLayer) {
+    if (std::find(kZLayers.begin(), kZLayers.end(), zLayer) == kZLayers.end()) return;
+    // SetGroupIDLayer::onZLayer, which leaves objects with a fixed Z layer alone.
+    this->editObjects(objects, [zLayer](GameObject* object) {
+        if (!object->m_zFixedZLayer) object->m_zLayer = static_cast<ZLayer>(zLayer);
+    });
+}
+
+void carbon::EditorBridge::setZOrder(std::vector<GameObject*> const& objects, int zOrder) {
+    int value = std::clamp(zOrder, kMinZOrder, kMaxZOrder);
+    // SetGroupIDLayer::updateZOrder.
+    this->editObjects(objects, [value](GameObject* object) {
+        object->m_zOrder = value;
+    });
+}
+
+int carbon::EditorBridge::nextFreeGroup() const {
+    // EditorUI::editGroup asks with nothing excluded when it opens the popup.
+    std::unordered_set<int> exclude;
+    return m_ui->m_editorLayer->getNextFreeGroupID(exclude);
+}
+
+void carbon::EditorBridge::editObjects(std::vector<GameObject*> const& objects, std::function<void(GameObject*)> const& change) {
+    std::vector<PropertyUndo::Change> changes;
+    bool groupsChanged = false;
+    for (auto object : objects) {
+        if (!object) continue;
+        auto before = this->readState(object);
+        change(object);
+        auto after = this->readState(object);
+        if (after == before) continue;
+        if (after.groups != before.groups || after.parentGroups != before.parentGroups) groupsChanged = true;
+        // Vanilla's popup sets this on every object it edited, so the editor moves the object to the
+        // node for its Z layer and order.
+        object->m_updateParents = true;
+        changes.push_back({object, std::move(before), std::move(after)});
+    }
+    if (changes.empty()) return;
+
+    // A new step clears the redo list, as vanilla's own steps do.
+    m_ui->m_editorLayer->addToUndoList(PropertyUndo::create(std::move(changes)), false);
+    this->finishPropertyEdit(groupsChanged);
+    m_ui->updateButtons();
+}
+
+bool carbon::EditorBridge::applyChange(GameObject* object, ObjectState const& from, ObjectState const& to) {
+    auto layer = m_ui->m_editorLayer;
+    bool groupsChanged = false;
+
+    // Groups the change takes away go the way removeGroup takes them, and groups it adds the way
+    // addGroup adds them.
+    for (int group : from.groups) {
+        if (contains(to.groups, group) || !object->belongsToGroup(group)) continue;
+        if (layer->isGroupParentOf(object, group)) layer->removeGroupParent(object, group);
+        object->removeFromGroup(group);
+        layer->removeFromGroup(object, group);
+        groupsChanged = true;
+    }
+    for (int group : to.groups) {
+        if (contains(from.groups, group) || object->belongsToGroup(group)) continue;
+        if (object->addToGroup(group) == 1) {
+            layer->addToGroup(object, group, false);
+            groupsChanged = true;
+        }
+    }
+    // Group parents the change sets or clears, also on the groups it gives back, as vanilla's Add
+    // Group Parent and its first remove click do.
+    for (int group : to.groups) {
+        bool parent = contains(to.parentGroups, group);
+        bool touched = !contains(from.groups, group) || contains(from.parentGroups, group) != parent;
+        if (!touched || !object->belongsToGroup(group)) continue;
+        if (parent == layer->isGroupParentOf(object, group)) continue;
+        if (parent) layer->setGroupParent(object, group);
+        else layer->removeGroupParent(object, group);
+        groupsChanged = true;
+    }
+    // A group taken away and given back lands at the end of the object's list. When the object
+    // holds exactly the groups of `to` again, the list goes back to that order too.
+    reorderGroups(object, to.groups);
+
+    if (from.editorLayer != to.editorLayer) object->m_editorLayer = static_cast<short>(to.editorLayer);
+    if (from.editorLayer2 != to.editorLayer2) object->m_editorLayer2 = static_cast<short>(to.editorLayer2);
+    if (from.zLayer != to.zLayer && !object->m_zFixedZLayer) object->m_zLayer = static_cast<ZLayer>(to.zLayer);
+    if (from.zOrder != to.zOrder) object->m_zOrder = to.zOrder;
+    object->m_updateParents = true;
+    return groupsChanged;
+}
+
+void carbon::EditorBridge::finishPropertyEdit(bool groupsChanged) {
+    // What vanilla's Edit Group popup runs when it closes (SetGroupIDLayer::onClose, read from the
+    // 2.2091 binary).
+    auto layer = m_ui->m_editorLayer;
+    m_ui->updateObjectInfoLabel();
+    if (groupsChanged) layer->resetToggledGroupsAndObjects();
+    layer->m_groupsChanged = true;
+}
+
+void carbon::EditorBridge::applyUndoStep(bool undo, CCArray* list) {
+    if (!list || list->count() == 0) return;
+    auto step = typeinfo_cast<PropertyUndo*>(list->lastObject());
+    if (!step) return;
+
+    bool groupsChanged = false;
+    for (auto const& change : step->changes()) {
+        auto const& from = undo ? change.after : change.before;
+        auto const& to = undo ? change.before : change.after;
+        if (this->applyChange(change.object.data(), from, to)) groupsChanged = true;
+    }
+    this->finishPropertyEdit(groupsChanged);
+}
+
+bool carbon::EditorBridge::canOpen(Popup popup) const {
+    if (!this->hasSelection() || this->isPlaytesting()) return false;
+    switch (popup) {
+        // Vanilla dims these two buttons by the same checks; their handlers check again.
+        case Popup::EditObject: return m_ui->editButtonUsable();
+        case Popup::EditSpecial: return m_ui->editButton2Usable();
+        // EditorUI::editObject opens the color popup only for objects whose colors can change.
+        case Popup::Colors: {
+            auto objects = this->selection();
+            return std::any_of(objects.begin(), objects.end(), canChangeColors);
+        }
+        // These need only a selection.
+        case Popup::EditGroup:
+        case Popup::LiveColors:
+        case Popup::Options:
+        case Popup::Options2:
+            return true;
+    }
+    return false;
+}
+
+void carbon::EditorBridge::notePopupOpened(int sound) {
+    m_ui->m_editorLayer->m_buildStats.noteAction();
+    auto sfx = EditorSFXManager::sharedState();
+    if (sound == kEditGroupSound && !sfx->hasSoundsForAction(kEditGroupSound)) sound = kEditObjectSound;
+    sfx->playAction(sound);
+}
+
+void carbon::EditorBridge::open(Popup popup) {
+    if (!this->canOpen(popup)) return;
+
+    // Vanilla's popups take the selection as vanilla keeps it: one object, or an array of several.
+    auto object = m_ui->m_selectedObject;
+    auto objects = m_ui->m_selectedObjects;
+    auto press = [](CCMenuItem* button) {
+        if (button) button->activate();
+    };
+    switch (popup) {
+        // Vanilla's own buttons, so their handlers decide what opens. Vanilla never disables them,
+        // it only dims them.
+        case Popup::EditObject: press(m_ui->m_editObjectBtn); break;
+        case Popup::EditSpecial: press(m_ui->m_editSpecialBtn); break;
+        case Popup::EditGroup: press(m_ui->m_editGroupBtn); break;
+        case Popup::LiveColors: press(m_ui->m_editHSVBtn); break;
+
+        // What EditorUI::editObject runs for an object without settings of its own.
+        case Popup::Colors: {
+            this->notePopupOpened(kEditObjectSound);
+            m_ui->closeLiveColorSelect();
+            if (auto layer = CustomizeObjectLayer::create(object, objects)) layer->show();
+            break;
+        }
+        // The Edit Group popup's Extra and Extra 2 buttons (SetGroupIDLayer::onExtra, onExtra2),
+        // and the sound vanilla's object options keybind plays.
+        case Popup::Options: {
+            this->notePopupOpened(kEditGroupSound);
+            if (auto layer = SetupObjectOptionsPopup::create(object, objects)) layer->show();
+            break;
+        }
+        case Popup::Options2: {
+            this->notePopupOpened(kEditGroupSound);
+            if (auto layer = SetupObjectOptions2Popup::create(object, objects)) layer->show();
+            break;
+        }
+    }
 }

@@ -6,8 +6,10 @@
 #include "input/InputRouter.hpp"
 #include "ui/LassoOverlay.hpp"
 #include "ui/Shell.hpp"
+#include "ui/panel/Panel.hpp"
 
 #include <Geode/modify/EditorUI.hpp>
+#include <Geode/modify/LevelEditorLayer.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -36,7 +38,9 @@ carbon::CarbonEditor::CarbonEditor(EditorUI* ui) : m_bridge(ui) {
     ui->addChild(m_lasso, kLassoZOrder);
 
     m_hitTest = std::make_unique<HitTest>(m_shell);
-    m_input = std::make_unique<InputRouter>(m_bridge, *m_hitTest, m_lasso, m_shell->contextMenu(), m_shell->drawer());
+    m_input = std::make_unique<InputRouter>(
+        m_bridge, *m_hitTest, m_lasso, m_shell->contextMenu(), m_shell->drawer(), m_shell->panel()
+    );
 }
 
 carbon::CarbonEditor::~CarbonEditor() = default;
@@ -77,6 +81,12 @@ void carbon::CarbonEditor::onVanillaAction(int action, bool down) {
 
 bool carbon::CarbonEditor::takeVanillaAction(int action, bool down) {
     return m_input->takeVanillaAction(action, down);
+}
+
+void carbon::CarbonEditor::beforeUndoStep(bool undo, CCArray* list) {
+    m_bridge.applyUndoStep(undo, list);
+    // Any undo may change what the panel shows.
+    m_shell->panel()->markDirty();
 }
 
 bool carbon::CarbonEditor::refreshCatalog() {
@@ -126,5 +136,21 @@ class $modify(CarbonEditorUI, EditorUI) {
         bool handled = EditorUI::handleAction(action, down, timestamp);
         if (carbon) carbon->onVanillaAction(action, down);
         return handled;
+    }
+};
+
+namespace {
+    // The editor's Carbon, or null when Carbon was off when the editor opened.
+    carbon::CarbonEditor* carbonFor(EditorUI* ui) {
+        return ui ? static_cast<CarbonEditorUI*>(ui)->m_fields->carbon.get() : nullptr;
+    }
+}
+
+class $modify(CarbonLevelEditorLayer, LevelEditorLayer) {
+    // Vanilla's undo and redo both come here (undoLastAction, redoLastAction), with the list to
+    // take the step from. A panel step is applied first; vanilla then moves it to the other list.
+    void handleAction(bool undo, CCArray* list) {
+        if (auto carbon = carbonFor(m_editorUI)) carbon->beforeUndoStep(undo, list);
+        LevelEditorLayer::handleAction(undo, list);
     }
 };

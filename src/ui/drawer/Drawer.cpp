@@ -175,9 +175,9 @@ bool carbon::Drawer::init() {
     return true;
 }
 
-void carbon::Drawer::layout(CCSize screen, float left) {
+void carbon::Drawer::layout(CCSize screen, float left, float right) {
     m_left = left;
-    m_size = CCSize{std::max(0.f, screen.width - left), theme::drawerHeight};
+    m_size = CCSize{std::max(0.f, screen.width - left - right), theme::drawerHeight};
     this->setContentSize(m_size);
     m_background->setContentSize(m_size);
     m_topBorder->setContentSize({m_size.width, theme::dividerWidth});

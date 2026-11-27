@@ -5,6 +5,7 @@
 #include "ui/ContextMenu.hpp"
 #include "ui/LassoOverlay.hpp"
 #include "ui/drawer/Drawer.hpp"
+#include "ui/panel/Panel.hpp"
 
 #include <alphalaneous.editor-touch-api/Events.hpp>
 
@@ -28,6 +29,10 @@ namespace {
     constexpr float kMinPaintStep = 1.f;  // in level units
     constexpr int kMaxPaintSteps = 256;
 
+    // How much Up and Down change a panel field's value, and with Shift held.
+    constexpr int kFieldStep = 1;
+    constexpr int kFieldShiftStep = 10;
+
     using MouseButton = MouseInputData::Button;
 
     bool shiftHeld() {
@@ -36,8 +41,8 @@ namespace {
 }
 
 carbon::InputRouter::InputRouter(
-    EditorBridge& bridge, HitTest const& hitTest, LassoOverlay* lasso, ContextMenu* menu, Drawer* drawer
-) : m_bridge(bridge), m_hitTest(hitTest), m_lasso(lasso), m_menu(menu), m_drawer(drawer) {
+    EditorBridge& bridge, HitTest const& hitTest, LassoOverlay* lasso, ContextMenu* menu, Drawer* drawer, Panel* panel
+) : m_bridge(bridge), m_hitTest(hitTest), m_lasso(lasso), m_menu(menu), m_drawer(drawer), m_panel(panel) {
     using namespace alpha::editor_touch;
 
     m_listeners.push_back(TouchBegin().listen([this](TouchAction& ret, Touch* touch) {
@@ -73,10 +78,10 @@ carbon::InputRouter::InputRouter(
     m_listeners.push_back(ScrollWheelEvent().listen([this](double, double y) {
         return this->onScroll(y);
     }, kPriority));
-    // Enter and the arrows only matter while the drawer's search field has focus.
+    // Enter and the arrows only matter while the drawer's search field or a panel field has focus.
     for (auto key : {KEY_Enter, KEY_Up, KEY_Down, KEY_Left, KEY_Right}) {
         m_listeners.push_back(KeyboardInputEvent(key).listen([this](KeyboardInputData& data) {
-            return this->onSearchKey(data);
+            return this->onFieldKey(data);
         }, kPriority));
     }
 
@@ -342,21 +347,31 @@ void carbon::InputRouter::onMouseMoved() {
     if (m_menu->isOpen()) {
         m_menu->hover(mouse);
         m_drawer->clearHover();
+        m_panel->clearHover();
         return;
     }
     // Behind a popup, nothing of Carbon's lights up.
-    if (m_bridge.isFrontmost()) m_drawer->hover(mouse);
-    else m_drawer->clearHover();
+    if (m_bridge.isFrontmost()) {
+        m_drawer->hover(mouse);
+        m_panel->hover(mouse);
+    }
+    else {
+        m_drawer->clearHover();
+        m_panel->clearHover();
+    }
 }
 
 bool carbon::InputRouter::onScroll(double notches) {
-    // Over the drawer the wheel scrolls its list; anywhere else vanilla zooms or scrolls the canvas.
+    // Over the panel or the drawer the wheel scrolls it; anywhere else vanilla zooms or scrolls
+    // the canvas.
     if (!m_bridge.isFrontmost()) return ListenerResult::Propagate;
-    bool scrolled = m_drawer->scrollWheel(geode::cocos::getMousePos(), static_cast<float>(notches));
+    auto mouse = geode::cocos::getMousePos();
+    float amount = static_cast<float>(notches);
+    bool scrolled = m_panel->scrollWheel(mouse, amount) || m_drawer->scrollWheel(mouse, amount);
     return scrolled ? ListenerResult::Stop : ListenerResult::Propagate;
 }
 
-bool carbon::InputRouter::onSearchKey(KeyboardInputData& data) {
+bool carbon::InputRouter::onFieldKey(KeyboardInputData& data) {
     using Action = KeyboardInputData::Action;
     int key = static_cast<int>(data.key);
     bool owned = m_ownedKeys.contains(key);
@@ -367,22 +382,42 @@ bool carbon::InputRouter::onSearchKey(KeyboardInputData& data) {
         m_ownedKeys.erase(key);
         return ListenerResult::Stop;
     }
-    if (!m_drawer->isSearchFocused()) return owned ? ListenerResult::Stop : ListenerResult::Propagate;
 
     bool handled = false;
-    switch (data.key) {
-        // GD hands Enter to the editor even while a text field is typing, so the field's Enter
-        // is taken here. Holding it arms nothing more.
-        case KEY_Enter:
-            if (data.action == Action::Press) m_drawer->armHighlighted();
-            handled = true;
-            break;
-        // The arrows move the highlight through the objects instead of the text cursor.
-        case KEY_Up: handled = m_drawer->moveHighlight(0, -1); break;
-        case KEY_Down: handled = m_drawer->moveHighlight(0, 1); break;
-        case KEY_Left: handled = m_drawer->moveHighlight(-1, 0); break;
-        case KEY_Right: handled = m_drawer->moveHighlight(1, 0); break;
-        default: break;
+    if (m_panel->isEditing()) {
+        // GD hands Enter to the editor even while a text field is typing, so it is taken here:
+        // it confirms what was typed. Up and Down change the value; Left and Right move the caret.
+        int step = (data.modifiers & KeyboardModifier::Shift) ? kFieldShiftStep : kFieldStep;
+        switch (data.key) {
+            case KEY_Enter:
+                if (data.action == Action::Press) m_panel->confirmEdit();
+                handled = true;
+                break;
+            case KEY_Up:
+                m_panel->stepEdit(step);
+                handled = true;
+                break;
+            case KEY_Down:
+                m_panel->stepEdit(-step);
+                handled = true;
+                break;
+            default: break;
+        }
+    }
+    else if (m_drawer->isSearchFocused()) {
+        switch (data.key) {
+            // Enter in the search field arms. Holding it arms nothing more.
+            case KEY_Enter:
+                if (data.action == Action::Press) m_drawer->armHighlighted();
+                handled = true;
+                break;
+            // The arrows move the highlight through the objects instead of the text cursor.
+            case KEY_Up: handled = m_drawer->moveHighlight(0, -1); break;
+            case KEY_Down: handled = m_drawer->moveHighlight(0, 1); break;
+            case KEY_Left: handled = m_drawer->moveHighlight(-1, 0); break;
+            case KEY_Right: handled = m_drawer->moveHighlight(1, 0); break;
+            default: break;
+        }
     }
     if (!handled) return owned ? ListenerResult::Stop : ListenerResult::Propagate;
     m_ownedKeys.insert(key);
@@ -412,10 +447,15 @@ bool carbon::InputRouter::onToggleDrawer(Keybind const& keybind) {
 }
 
 bool carbon::InputRouter::onClose() {
-    // Closes the innermost thing first: the context menu, then the drawer (clearing its search
-    // before closing it), then the armed object. Only then does vanilla see the key and pause.
+    // Closes the innermost thing first: the context menu, then a panel field being typed in (its
+    // value goes back), then the drawer (clearing its search before closing it), then the armed
+    // object. Only then does vanilla see the key and pause.
     if (m_menu->isOpen()) {
         m_menu->close();
+        return true;
+    }
+    if (m_panel->isEditing()) {
+        m_panel->cancelEdit();
         return true;
     }
     if (!m_drawer->isSearchFocused() && !this->editorHasKeyboard()) return false;

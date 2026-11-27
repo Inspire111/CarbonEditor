@@ -210,14 +210,18 @@ void carbon::ContextMenu::open(CCPoint screenPoint, CCPoint worldPoint, bool onO
     this->setVisible(true);
     this->layout(onObject);
 
-    // Open down and to the right of the cursor, flipping to the other side where the screen
-    // ends, then clamp so it never leaves the screen.
-    auto screen = CCDirector::get()->getWinSize();
+    // Open down and to the right of the cursor, flipping to the other side where its area ends,
+    // then clamp so it never leaves the area.
+    auto area = m_area;
+    if (area.size.width <= 0.f || area.size.height <= 0.f) {
+        auto screen = CCDirector::get()->getWinSize();
+        area = {0.f, 0.f, screen.width, screen.height};
+    }
     auto size = this->getContentSize();
-    float x = screenPoint.x + size.width <= screen.width ? screenPoint.x : screenPoint.x - size.width;
-    float y = screenPoint.y - size.height >= 0.f ? screenPoint.y - size.height : screenPoint.y;
-    x = std::clamp(x, 0.f, std::max(0.f, screen.width - size.width));
-    y = std::clamp(y, 0.f, std::max(0.f, screen.height - size.height));
+    float x = screenPoint.x + size.width <= area.getMaxX() ? screenPoint.x : screenPoint.x - size.width;
+    float y = screenPoint.y - size.height >= area.getMinY() ? screenPoint.y - size.height : screenPoint.y;
+    x = std::clamp(x, area.getMinX(), std::max(area.getMinX(), area.getMaxX() - size.width));
+    y = std::clamp(y, area.getMinY(), std::max(area.getMinY(), area.getMaxY() - size.height));
     this->setPosition({x, y});
 
     m_selection = m_bridge.selectionStamp();

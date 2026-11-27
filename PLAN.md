@@ -393,6 +393,38 @@ Added after the second in-game test (requested then):
 
 **Done when:** editing groups and layers inline matches the vanilla popups' results, and undo reverts each edit in one step.
 
+**Status: done (26 Nov 2026).** Every check passed in game:
+- With nothing selected, the panel shows the level summary. With a selection, the sections come in order, and values the selected objects don't share show an em dash.
+- Adding groups (by ID, with Next free) and removing them (with a chip's cross), on one object and on several, gives the same result as vanilla's Edit Group popup. So do the layer fields and the Z layer buttons.
+- GD's undo takes back each panel edit in one step, and redo brings it back.
+- Every popup button opens its vanilla popup.
+- The Geode log of the test session (four editor sessions) showed no Carbon warnings or errors.
+
+**Implementation notes (26 Nov 2026):**
+
+- Vanilla can't undo group or layer edits. Its undo steps (`UndoCommand`) only cover placing, deleting, pasting, transforms and selections, its object snapshot (`GameObjectCopy`) holds only position, rotation, flip and scale, and its Edit Group popup records no step at all (read from the 2.2091 binary). So the hidden-popup spike (step 4) was replaced by reading what `SetGroupIDLayer`'s handlers run, and Carbon records its own undo step:
+  - `PropertyUndo` is an `UndoObject` subclass that holds each changed object's state before and after the edit: its groups in order, the groups it is the parent of, both editor layers, Z layer and Z order. Its command is 0. Vanilla's undo handler (`LevelEditorLayer::handleAction`) skips commands it doesn't know but still moves them between its undo and redo lists, so the step stays in order with vanilla's own, and GD's undo and redo keybinds work unchanged.
+  - A hook on `LevelEditorLayer::handleAction`, which vanilla's undo and redo both go through, applies the step just before vanilla moves it. Undo takes back only what the edit changed, so changes made since in vanilla's popups (which record no step) stay.
+  - One edit is one step, however many objects it changes. Objects it left as they were stay out of the step, and an edit that changed nothing records nothing.
+- What vanilla's Edit Group popup runs, and so the panel too:
+  - Add a group: `GameObject::addToGroup(id)`, then `LevelEditorLayer::addToGroup(object, id, false)` if the object took it. The object refuses an 11th group, a group it is already in, and IDs outside 1–9999.
+  - Remove a group: `removeFromGroup` on the object and on the layer. Vanilla takes two clicks for a group the object is the parent of (the first only calls `removeGroupParent`); the panel does both at once.
+  - Editor layer, editor layer 2, Z layer and Z order are plain field writes. Z layer leaves objects whose layer is fixed (`m_zFixedZLayer`) alone. Every edited object gets `m_updateParents`, so the editor moves it to the node for its layer.
+  - On close the popup refreshes the object info label, calls `resetToggledGroupsAndObjects()` if groups changed, and sets `m_groupsChanged`. The panel does the same after each edit, undo and redo.
+  - Next free is `getNextFreeGroupID` with nothing excluded, as `EditorUI::editGroup` asks. The panel's Next free adds that group at once instead of filling the field.
+- Undo puts a group back in its old place in the object's list (adding appends, so the list is reordered once it holds the same groups again) and gives back its group parent (`setGroupParent`).
+- Popups, as read from the binary (the plan's guesses at which button opens what were partly wrong):
+  - Object: Open settings presses vanilla's Edit Object button (`m_editObjectBtn`), enabled by `editButtonUsable()`, the check vanilla dims it by. It opens a trigger's or special object's settings, or the color popup for other objects. Special settings, shown when `editButton2Usable()`, presses Edit Special (`m_editSpecialBtn`), which opens the extra settings of dash rings, teleports, smart blocks, item IDs, particles and a few more.
+  - Colors: Edit colors opens the color popup (`CustomizeObjectLayer`) directly, as `editObject` does for colorable objects, so it opens colors even for objects whose Edit Object opens something else (text objects). Live edit presses vanilla's color button (`m_editHSVBtn`), which opens the live color or HSV overlay.
+  - Advanced: Extra and Extra 2 open the object options popups (`SetupObjectOptionsPopup`, `SetupObjectOptions2Popup`) as the Edit Group popup's Extra buttons do, with the sound vanilla plays for them. Edit Special doesn't open these.
+  - Groups: Edit group presses vanilla's Edit Group button, for what the panel doesn't show (group parents, order and channel).
+- The Advanced section lists the options that are on: On, or an em dash when only some selected objects have it.
+- Group chips: a group only some selected objects are in is outlined instead of filled, and a group a selected object is the parent of has a semibold number. Hovering a chip explains both. Only the chip's cross removes the group.
+- Fields: Enter confirms, Esc cancels, and clicking elsewhere confirms. Up and Down change the value by 1 (Shift: 10). Enter in the group ID field adds the group and keeps the field ready for the next. Close or disarm (Esc) cancels a field edit before it closes the drawer. Ranges: groups 1–9999, editor layers 0–9999, Z order −9999 to 9999.
+- The panel reads the selection again when it changes, after each edit, undo or redo, when a popup closes, and every 0.25 s for selections of up to 2,000 objects, so changes from vanilla's popups and Paste State show. It is remade only when what it shows changes, so painting doesn't remake it for every object placed.
+- Inter's converted font had only ASCII and the bullet. `mod.json` now asks for the em dash, en dash, ellipsis, middle dot and multiplication sign too (`charset`).
+- The drawer now ends at the panel, the layer bar sits at the panel's edge, and the context menu opens only left of the panel. During a playtest the panel shows but its controls are off.
+
 ### Phase 7 — Hardening and release
 
 1. Shortcuts: add Carbon's `keybind` settings (category `editor`): Toggle drawer (Space), Save and Play (Ctrl+Enter). Filter vanilla actions in `handleAction` as described in Architecture. *(Phase 5 added the keybind settings, with Close or disarm and the two layer keybinds; the filter list is left.)*

@@ -28,8 +28,9 @@ namespace carbon {
     public:
         static Drawer* create(EditorBridge& bridge, CarbonEditor& editor);
 
-        // Lays it out along the bottom of a screen of this size, from x = left to the right edge.
-        void layout(cocos2d::CCSize screen, float left);
+        // Lays it out along the bottom of a screen of this size, from x = left to `right` points
+        // short of the right edge.
+        void layout(cocos2d::CCSize screen, float left, float right);
         // Runs every frame: slides, scrolls smoothly, follows the armed object, times the tooltip,
         // and closes when a playtest starts.
         void refresh(float dt);

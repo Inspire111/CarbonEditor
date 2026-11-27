@@ -1,7 +1,11 @@
 #pragma once
 
+#include "core/ObjectState.hpp"
+
 #include <Geode/Geode.hpp>
 
+#include <functional>
+#include <string>
 #include <vector>
 
 namespace carbon {
@@ -151,6 +155,54 @@ namespace carbon {
         // canvas reaches the bottom edge.
         void removeToolbarStrip();
 
+        // The settings panel (PLAN.md, Phase 6).
+
+        // Every selected object, in vanilla's order.
+        std::vector<GameObject*> selection() const;
+        ObjectFacts facts(GameObject* object) const;
+        std::string levelName() const;
+        int levelObjectCount() const;
+
+        // The values the panel accepts. Vanilla's objects take group IDs 1 to 9999.
+        static constexpr int kMinGroup = 1;
+        static constexpr int kMaxGroup = 9999;
+        static constexpr int kMinEditorLayer = 0;
+        static constexpr int kMaxEditorLayer = 9999;
+        static constexpr int kMinZOrder = -9999;
+        static constexpr int kMaxZOrder = 9999;
+
+        // Panel edits. Each runs what vanilla's Edit Group popup runs for the same change on every
+        // given object, then what that popup runs when it closes, and records one undo step, since
+        // vanilla records none for these. Objects the edit leaves as they were stay out of the step.
+        void addGroup(std::vector<GameObject*> const& objects, int group);
+        void removeGroup(std::vector<GameObject*> const& objects, int group);
+        void setEditorLayer(std::vector<GameObject*> const& objects, int layer);
+        void setEditorLayer2(std::vector<GameObject*> const& objects, int layer);
+        // A ZLayer value. Objects whose Z layer vanilla keeps fixed don't change.
+        void setZLayer(std::vector<GameObject*> const& objects, int zLayer);
+        void setZOrder(std::vector<GameObject*> const& objects, int zOrder);
+        // The lowest group ID no object uses yet, the one vanilla's Edit Group popup offers.
+        int nextFreeGroup() const;
+
+        // Called by the hook on vanilla's undo handler, before it runs: if the step it is about
+        // to take from the end of the list is a panel step, takes back what it changed (undo) or
+        // makes the change again (redo). Vanilla then moves the step to the other list.
+        void applyUndoStep(bool undo, cocos2d::CCArray* list);
+
+        // Vanilla's edit popups for the selection.
+        enum class Popup {
+            EditObject,   // vanilla's Edit Object button: a trigger's settings, or the color popup
+            EditSpecial,  // vanilla's Edit Special button: extra settings some objects have
+            EditGroup,    // vanilla's Edit Group button
+            Colors,       // the color popup itself, as Edit Object opens it for colorable objects
+            LiveColors,   // vanilla's live color and HSV button
+            Options,      // the Extra object options, as the Edit Group popup opens them
+            Options2,     // Extra 2, the same
+        };
+        // Whether the popup would open for the selection, by vanilla's own checks.
+        bool canOpen(Popup popup) const;
+        void open(Popup popup);
+
     private:
         cocos2d::CCMenuItem* vanillaButton(VanillaButton button) const;
         cocos2d::CCMenuItem* buttonByID(char const* id, cocos2d::CCMenuItem* fallback) const;
@@ -161,6 +213,15 @@ namespace carbon {
         void pasteAt(cocos2d::CCPoint worldPoint);
         void storeSoleSelectionAsSingle();
         void mergeStrokeUndo(cocos2d::CCObject* marker);
+
+        ObjectState readState(GameObject* object) const;
+        // Changes what differs between `from` and `to` on the object to its `to` value, through
+        // vanilla's group logic, and leaves everything else as it is now (vanilla's popups may have
+        // changed it since, without an undo step). True if its groups or group parents changed.
+        bool applyChange(GameObject* object, ObjectState const& from, ObjectState const& to);
+        void editObjects(std::vector<GameObject*> const& objects, std::function<void(GameObject*)> const& change);
+        void finishPropertyEdit(bool groupsChanged);
+        void notePopupOpened(int sound);
 
         EditorUI* m_ui;
         bool m_strokeActive = false;

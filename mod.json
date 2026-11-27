@@ -67,11 +67,13 @@
 		"fonts": {
 			"inter": {
 				"path": "resources/fonts/Inter-Regular.ttf",
-				"size": 64
+				"size": 64,
+				"charset": "32-126,183,215,8211-8212,8226,8230"
 			},
 			"inter-semibold": {
 				"path": "resources/fonts/Inter-SemiBold.ttf",
-				"size": 64
+				"size": 64,
+				"charset": "32-126,183,215,8211-8212,8226,8230"
 			}
 		}
 	}

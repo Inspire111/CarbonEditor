@@ -42,6 +42,9 @@ namespace carbon {
         // Runs a vanilla editor action Carbon does its own way. True if Carbon took it, so vanilla
         // never runs it.
         bool takeVanillaAction(int action, bool down);
+        // Vanilla is about to undo (or redo) the last step of the list: applies it first if it is
+        // one of the panel's steps.
+        void beforeUndoStep(bool undo, cocos2d::CCArray* list);
 
     private:
         void buildCatalog();

@@ -93,6 +93,25 @@ namespace carbon::theme {
     constexpr float scrollbarMinLength = 8.f;
     constexpr float scrollbarOpacity = 0.6f;
 
+    // Right settings panel, full height at the right edge of the screen.
+    constexpr float panelWidth = 130.f;
+    constexpr float panelPadding = 5.f;          // content inset from the panel's edges
+    constexpr float panelSectionGap = 7.f;       // between sections, with a divider in the middle
+    constexpr float panelRowHeight = 11.f;
+    constexpr float panelRowGap = 2.f;           // between rows of controls
+    constexpr float panelFieldWidth = 34.f;
+    constexpr float panelFieldHeight = 9.f;
+    constexpr float panelButtonHeight = 11.f;
+    constexpr float panelButtonPaddingX = 4.f;   // text inset inside a button
+    constexpr float panelButtonGap = 2.f;
+    constexpr float chipHeight = 9.f;
+    constexpr float chipPaddingX = 2.5f;
+    constexpr float chipGap = 2.f;
+    constexpr float chipCloseSize = 3.f;         // the cross at a group chip's right end
+    constexpr float chipCloseGap = 2.f;          // between a chip's number and its cross
+    constexpr float zLayerButtonHeight = 10.f;
+    constexpr float panelScrollStep = 24.f;      // points per wheel notch
+
     // Tooltips.
     constexpr float tooltipPadding = 3.f;
     constexpr float tooltipOffset = 3.f;          // from what it describes

@@ -6,6 +6,7 @@
 #include "ui/LayerBar.hpp"
 #include "ui/LeftRail.hpp"
 #include "ui/drawer/Drawer.hpp"
+#include "ui/panel/Panel.hpp"
 
 #include <array>
 #include <string_view>
@@ -44,7 +45,8 @@ namespace {
     constexpr std::string_view kCarbonPrefix = GEODE_MOD_ID "/";
 
     // Above vanilla's canvas overlays, below Carbon's marquee. The drawer slides over the rail's
-    // corner, and the context menu opens over everything else of Carbon's.
+    // corner, and the context menu opens over everything else of Carbon's. The panel sits with
+    // the rail.
     constexpr int kRailZOrder = 50;
     constexpr int kDrawerZOrder = 55;
     constexpr int kContextMenuZOrder = 60;
@@ -80,6 +82,10 @@ bool carbon::Shell::init() {
     m_layerBar = LayerBar::create(m_bridge);
     m_layerBar->setID("layer-bar"_spr);
     this->addChild(m_layerBar, kRailZOrder);
+
+    m_panel = Panel::create(m_bridge);
+    m_panel->setID("settings-panel"_spr);
+    this->addChild(m_panel, kRailZOrder);
 
     m_drawer = Drawer::create(m_bridge, m_editor);
     m_drawer->setID("drawer"_spr);
@@ -132,17 +138,21 @@ void carbon::Shell::hideVanillaUI() {
 void carbon::Shell::layout(CCSize screen) {
     m_screen = screen;
     m_rail->layout(screen);
-    m_drawer->layout(screen, theme::railWidth);
+    m_panel->layout(screen);
+    m_drawer->layout(screen, theme::railWidth, theme::panelWidth);
     this->updateCanvas();
     m_layerBar->layout(m_canvas);
-    // Its screen position no longer matches the point it was opened at.
+    // Its screen position no longer matches the point it was opened at, and it opens only where
+    // it can't cover the panel.
     m_contextMenu->close();
+    m_contextMenu->setArea({0.f, 0.f, std::max(0.f, screen.width - theme::panelWidth), screen.height});
 }
 
 void carbon::Shell::updateCanvas() {
     // The drawer covers the bottom of the canvas while it is open.
     float bottom = m_drawer->coveredHeight();
-    m_canvas = {theme::railWidth, bottom, m_screen.width - theme::railWidth, m_screen.height - bottom};
+    float width = std::max(0.f, m_screen.width - theme::railWidth - theme::panelWidth);
+    m_canvas = {theme::railWidth, bottom, width, m_screen.height - bottom};
 }
 
 void carbon::Shell::update(float dt) {
@@ -159,6 +169,7 @@ void carbon::Shell::update(float dt) {
     m_layerBar->refresh();
     m_contextMenu->refresh();
     m_drawer->refresh(dt);
+    m_panel->refresh(dt);
     this->updateCanvas();
 }
 
@@ -166,5 +177,6 @@ bool carbon::Shell::contains(CCPoint screenPoint) const {
     return m_rail->boundingBox().containsPoint(screenPoint)
         || m_layerBar->boundingBox().containsPoint(screenPoint)
         || m_contextMenu->contains(screenPoint)
-        || m_drawer->contains(screenPoint);
+        || m_drawer->contains(screenPoint)
+        || m_panel->contains(screenPoint);
 }

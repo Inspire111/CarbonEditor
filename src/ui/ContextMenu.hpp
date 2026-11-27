@@ -16,8 +16,10 @@ namespace carbon {
     public:
         static ContextMenu* create(EditorBridge& bridge);
 
+        // The part of the screen it may cover (in points), so it never opens over the panel.
+        void setArea(cocos2d::CCRect const& area) { m_area = area; }
         // Opens with a corner at screenPoint (in points, not rotated with the camera), on the side
-        // that keeps it inside the screen. worldPoint is the same point in the level, where Paste
+        // that keeps it inside its area. worldPoint is the same point in the level, where Paste
         // centers what it pastes.
         void open(cocos2d::CCPoint screenPoint, cocos2d::CCPoint worldPoint, bool onObject);
         void close();
@@ -46,6 +48,7 @@ namespace carbon {
         std::vector<cocos2d::CCLayerColor*> m_dividers;    // between the three groups
 
         bool m_open = false;
+        cocos2d::CCRect m_area;  // empty until the shell lays it out: the whole screen
         cocos2d::CCPoint m_worldPoint;
         EditorBridge::SelectionStamp m_selection;
     };

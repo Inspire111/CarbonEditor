@@ -15,14 +15,15 @@ namespace carbon {
     class EditorBridge;
     class HitTest;
     class LassoOverlay;
+    class Panel;
 
     // Every editor mouse and keyboard event goes through here and becomes a gesture (PLAN.md,
     // Architecture rule 2). It listens to Editor Touch API's events ahead of the API's own
     // listeners, which hand left clicks to vanilla's touch code, and to Geode's raw mouse, wheel
-    // and key events for what the context menu and the drawer need.
+    // and key events for what the context menu, the drawer and the panel need.
     class InputRouter {
     public:
-        InputRouter(EditorBridge& bridge, HitTest const& hitTest, LassoOverlay* lasso, ContextMenu* menu, Drawer* drawer);
+        InputRouter(EditorBridge& bridge, HitTest const& hitTest, LassoOverlay* lasso, ContextMenu* menu, Drawer* drawer, Panel* panel);
 
         // The listeners capture `this`.
         InputRouter(InputRouter const&) = delete;
@@ -53,8 +54,8 @@ namespace carbon {
         bool onMouseButton(geode::MouseInputData& data);
         void onMouseMoved();
         bool onScroll(double notches);
-        // Enter and the arrow keys in the drawer's search field.
-        bool onSearchKey(geode::KeyboardInputData& data);
+        // Enter and the arrow keys in the drawer's search field and the panel's fields.
+        bool onFieldKey(geode::KeyboardInputData& data);
         // Whether a key goes to the editor itself: no popup is open over it, and no text field
         // (other than the drawer's search) is typing.
         bool editorHasKeyboard() const;
@@ -75,6 +76,7 @@ namespace carbon {
         LassoOverlay* m_lasso;  // child of the EditorUI, which outlives this router
         ContextMenu* m_menu;    // the same
         Drawer* m_drawer;       // the same
+        Panel* m_panel;         // the same
 
         Gesture m_gesture = Gesture::None;
         cocos2d::CCPoint m_start;       // touch point where the left button went down
@@ -90,7 +92,7 @@ namespace carbon {
         bool m_leftDown = false;         // the left button is held, wherever it was pressed
         bool m_rightOwned = false;       // Carbon took the current right-button touch
         bool m_leftClosedMenu = false;   // the current left press closed the menu, so it does nothing else
-        std::unordered_set<int> m_ownedKeys;  // search-field keys whose press Carbon took; their repeats and release are Carbon's too
+        std::unordered_set<int> m_ownedKeys;  // field keys whose press Carbon took; their repeats and release are Carbon's too
 
         std::vector<geode::ListenerHandle> m_listeners;
     };
