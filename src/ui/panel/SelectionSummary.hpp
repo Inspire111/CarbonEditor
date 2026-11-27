@@ -17,14 +17,6 @@ namespace carbon {
     struct SelectionSummary {
         std::size_t count = 0;  // selected objects
 
-        // With nothing selected.
-        std::string levelName;
-        int levelObjects = 0;
-
-        // Object
-        std::optional<int> objectID;
-        bool anyTrigger = false;
-
         // Groups, in the order they first appear in the selection.
         struct Group {
             int id = 0;
@@ -33,6 +25,7 @@ namespace carbon {
             bool operator==(Group const&) const = default;
         };
         std::vector<Group> groups;
+        int groupIDOffset = 0;  // the level's, where Next Free starts
 
         // Layers. zLayer and zOrder are what the objects draw with, their default or their own.
         std::optional<int> editorLayer;
@@ -41,6 +34,18 @@ namespace carbon {
         bool zLayerDefault = false;    // every selected object draws on its default Z layer
         std::size_t zLayerFixed = 0;   // selected objects whose Z layer vanilla never changes
         std::optional<int> zOrder;
+
+        // Flow Control. Channel is over the selected triggers that can be ordered, Control ID over
+        // the selected triggers.
+        std::size_t orderable = 0;
+        std::optional<int> channel;
+        std::optional<int> enterChannel;
+        std::optional<int> material;
+        std::size_t triggers = 0;
+        std::optional<int> controlID;
+        // How many selected objects have each tick box on, by ObjectFlag. The trigger-only options
+        // are over the selected triggers.
+        std::array<std::size_t, kObjectFlagCount> flags{};
 
         // Colors, over the selected objects whose color can change.
         struct Color {
@@ -53,12 +58,7 @@ namespace carbon {
         Color base;
         Color detail;
 
-        // How many selected objects have each option on.
-        std::array<std::size_t, kObjectOptionCount> options{};
-
-        // Which of vanilla's popups would open for the selection.
-        bool canEditObject = false;
-        bool canEditSpecial = false;
+        // Whether vanilla's color popup would open for the selection.
         bool canEditColors = false;
 
         bool playtesting = false;

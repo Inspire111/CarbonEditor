@@ -67,6 +67,8 @@ bool carbon::NumberField::init(Options options, std::function<void(int)> onConfi
     m_input->setFocusCallback([this](TextInput::FocusState state) {
         this->onFocusChanged(state == TextInput::FocusState::Focused);
     });
+    // Until typing starts the field takes no touches, so a press on it reaches InputRouter.
+    m_input->setEnabled(false);
     this->addChild(m_input);
 
     this->drawBackground();
@@ -74,16 +76,18 @@ bool carbon::NumberField::init(Options options, std::function<void(int)> onConfi
 }
 
 void carbon::NumberField::drawBackground() {
-    // The field being typed in gets the accent outline (PLAN.md, palette).
+    // The field being typed in gets the accent outline (PLAN.md, palette), and a hovered one a
+    // lighter outline, since it can be dragged.
     m_background->clear();
     auto size = this->getContentSize();
     CCRect bounds{0.f, 0.f, size.width, size.height};
-    drawRoundedRect(m_background, bounds, theme::cornerRadius, theme::toColor4F(m_focused ? theme::accent : theme::border));
+    auto outline = m_focused ? theme::accent : (m_hovered && m_enabled ? theme::textSecondary : theme::border);
+    drawRoundedRect(m_background, bounds, theme::cornerRadius, theme::toColor4F(outline));
     drawRoundedRect(
         m_background,
         {theme::dividerWidth, theme::dividerWidth, size.width - 2 * theme::dividerWidth, size.height - 2 * theme::dividerWidth},
         theme::cornerRadius,
-        theme::toColor4F(theme::bgField)
+        theme::toColor4F(m_hovered && m_enabled && !m_focused ? theme::bgHover : theme::bgField)
     );
 }
 
@@ -96,20 +100,33 @@ void carbon::NumberField::showValue() {
     m_input->setString(m_value ? std::to_string(*m_value) : std::string());
 }
 
+void carbon::NumberField::showText(std::string const& text) {
+    if (!m_focused) m_input->setString(text);
+}
+
 void carbon::NumberField::setEnabled(bool enabled) {
     if (m_enabled == enabled) return;
     m_enabled = enabled;
     if (!enabled) this->discard();
-    m_input->setEnabled(enabled);
     m_input->setTextColor(toColor4B(enabled ? theme::textPrimary : theme::textDisabled));
+    this->drawBackground();
+}
+
+void carbon::NumberField::setHovered(bool hovered) {
+    if (m_hovered == hovered) return;
+    m_hovered = hovered;
+    this->drawBackground();
 }
 
 bool carbon::NumberField::isEditing() const {
     return m_focused;
 }
 
-void carbon::NumberField::focus() {
-    if (m_enabled) m_input->focus();
+void carbon::NumberField::startEditing() {
+    if (!m_enabled || m_focused) return;
+    this->showValue();
+    m_input->setEnabled(true);
+    m_input->focus();
 }
 
 std::optional<int> carbon::NumberField::typedValue() const {
@@ -125,12 +142,13 @@ void carbon::NumberField::onFocusChanged(bool focused) {
     this->drawBackground();
 
     if (focused) {
-        // Typing replaces the value. The click that focused the field places its caret after
-        // this, so the value is selected on the next frame.
+        // Typing replaces the value; it is selected on the next frame, once the focus settled.
         this->scheduleOnce(schedule_selector(NumberField::selectAll), 0.f);
         return;
     }
 
+    // Done typing: the field stops taking touches again.
+    m_input->setEnabled(false);
     bool quiet = m_quiet;
     m_quiet = false;
     // A field taken off the screen (the panel rebuilding, the editor closing) confirms nothing.

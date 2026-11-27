@@ -75,7 +75,7 @@ bool carbon::Shell::init() {
     m_vanillaUI->setVisible(false);
     m_ui->addChild(m_vanillaUI);
 
-    m_rail = LeftRail::create(m_bridge);
+    m_rail = LeftRail::create(m_bridge, [this] { this->setUIHidden(!m_uiHidden); });
     m_rail->setID("left-rail"_spr);
     this->addChild(m_rail, kRailZOrder);
 
@@ -139,20 +139,47 @@ void carbon::Shell::layout(CCSize screen) {
     m_screen = screen;
     m_rail->layout(screen);
     m_panel->layout(screen);
-    m_drawer->layout(screen, theme::railWidth, theme::panelWidth);
+    this->layoutBesidePanel();
     this->updateCanvas();
     m_layerBar->layout(m_canvas);
-    // Its screen position no longer matches the point it was opened at, and it opens only where
-    // it can't cover the panel.
+    // Its screen position no longer matches the point it was opened at.
     m_contextMenu->close();
-    m_contextMenu->setArea({0.f, 0.f, std::max(0.f, screen.width - theme::panelWidth), screen.height});
+}
+
+void carbon::Shell::layoutBesidePanel() {
+    // The drawer and the context menu keep clear of the panel while it shows at all. The drawer
+    // narrows as the panel starts sliding in and widens once it is gone, so they never overlap.
+    m_panelReserved = m_panel->isVisible() ? theme::panelWidth : 0.f;
+    m_drawer->layout(m_screen, theme::railWidth, m_panelReserved);
+    m_contextMenu->setArea({0.f, 0.f, std::max(0.f, m_screen.width - m_panelReserved), m_screen.height});
 }
 
 void carbon::Shell::updateCanvas() {
-    // The drawer covers the bottom of the canvas while it is open.
+    // With the UI hidden the level gets the whole screen.
+    if (m_uiHidden) {
+        m_canvas = {0.f, 0.f, m_screen.width, m_screen.height};
+        return;
+    }
+    // The drawer covers the bottom of the canvas while it is open, and the panel the right side
+    // while something is selected.
     float bottom = m_drawer->coveredHeight();
-    float width = std::max(0.f, m_screen.width - theme::railWidth - theme::panelWidth);
+    float width = std::max(0.f, m_screen.width - theme::railWidth - m_panel->coveredWidth());
     m_canvas = {theme::railWidth, bottom, width, m_screen.height - bottom};
+}
+
+void carbon::Shell::setUIHidden(bool hidden) {
+    // Hides Carbon's UI but the rail's toggle button, to see the level alone. The drawer steps
+    // aside as for a playtest, keeping the armed object, and the panel drops a field being typed in.
+    m_uiHidden = hidden;
+    m_rail->setUIHidden(hidden);
+    m_layerBar->setVisible(!hidden);
+    m_panel->setAway(hidden);
+    m_drawer->setAway(hidden);
+    if (hidden) {
+        m_panel->cancelEdit();
+        m_contextMenu->close();
+    }
+    this->updateCanvas();
 }
 
 void carbon::Shell::update(float dt) {
@@ -170,12 +197,15 @@ void carbon::Shell::update(float dt) {
     m_contextMenu->refresh();
     m_drawer->refresh(dt);
     m_panel->refresh(dt);
+    if ((m_panel->isVisible() ? theme::panelWidth : 0.f) != m_panelReserved) this->layoutBesidePanel();
     this->updateCanvas();
+    // The layer bar keeps to the canvas's top right corner as the panel slides.
+    m_layerBar->layout(m_canvas);
 }
 
 bool carbon::Shell::contains(CCPoint screenPoint) const {
-    return m_rail->boundingBox().containsPoint(screenPoint)
-        || m_layerBar->boundingBox().containsPoint(screenPoint)
+    return m_rail->contains(screenPoint)
+        || (m_layerBar->isVisible() && m_layerBar->boundingBox().containsPoint(screenPoint))
         || m_contextMenu->contains(screenPoint)
         || m_drawer->contains(screenPoint)
         || m_panel->contains(screenPoint);

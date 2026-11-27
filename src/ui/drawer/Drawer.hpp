@@ -42,6 +42,8 @@ namespace carbon {
         // Dismissing the drawer also disarms: an object is armed only while the drawer is open.
         void close();
         void toggle();
+        // While Carbon's UI is hidden, the drawer steps aside as it does for a playtest.
+        void setAway(bool away) { m_away = away; }
         // How much of the screen's bottom edge it covers now, in points. It changes while it slides.
         float coveredHeight();
         // Whether a screen point (in points) is on the drawer.
@@ -53,7 +55,8 @@ namespace carbon {
         // Esc: clears the search, or closes the drawer when there is nothing to clear.
         void escape();
         // Enter in the search field: arms the highlighted object, or while searching the first one
-        // shown. The drawer stays open, since closing it disarms.
+        // shown. The drawer stays open, since closing it disarms. While searching, the best match is
+        // highlighted and armed already, and the arrow keys arm what they highlight.
         void armHighlighted();
         // Arrow keys in the search field: the first press highlights the first object shown, the
         // next ones move the highlight through the grid, and Up from the top row goes back to the
@@ -94,6 +97,8 @@ namespace carbon {
         bool init() override;
         // Slides out without disarming (a playtest starting).
         void hide();
+        // While searching: highlights and arms the best match.
+        void armTopResult();
 
         // Sections and cells.
         void build();
@@ -171,7 +176,8 @@ namespace carbon {
         std::vector<SearchIndex::Match> m_matches;
 
         bool m_open = false;
-        bool m_reopenAfterPlaytest = false;  // it was open when a playtest started
+        bool m_reopenAfterPlaytest = false;  // it was open when a playtest started or the UI was hidden
+        bool m_away = false;                 // Carbon's UI is hidden
         float m_slide = 0.f;  // 0 closed, 1 open
         float m_left = 0.f;
         cocos2d::CCSize m_size;

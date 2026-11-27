@@ -1,11 +1,14 @@
 #pragma once
 
 #include "input/Gesture.hpp"
+#include "ui/panel/Panel.hpp"
 
 #include <Geode/Geode.hpp>
 #include <alphalaneous.editor-touch-api/EditorTouch.hpp>
 
+#include <chrono>
 #include <functional>
+#include <optional>
 #include <unordered_set>
 #include <vector>
 
@@ -15,7 +18,6 @@ namespace carbon {
     class EditorBridge;
     class HitTest;
     class LassoOverlay;
-    class Panel;
 
     // Every editor mouse and keyboard event goes through here and becomes a gesture (PLAN.md,
     // Architecture rule 2). It listens to Editor Touch API's events ahead of the API's own
@@ -61,6 +63,8 @@ namespace carbon {
         bool editorHasKeyboard() const;
 
         void click(cocos2d::CCPoint world);
+        // The second click of a double-click while an object is armed.
+        void armedDoubleClick();
         void pressObject(cocos2d::CCPoint world);
         void openContextMenu(cocos2d::CCPoint touchPoint);
         bool anySelected(std::vector<GameObject*> const& stack) const;
@@ -88,6 +92,25 @@ namespace carbon {
         cocos2d::CCPoint m_paintLast;  // the touch point painting has reached
         bool m_paintMoved = false;     // the press moved past the drag threshold
         bool m_paintStopped = false;   // vanilla showed an alert instead of placing
+
+        Panel::Field m_field = Panel::Field::AddGroup;  // the panel number pressed or dragged
+        float m_fieldStartX = 0.f;     // where the mouse was then, on the screen
+
+        // The last click on an object, which a second one soon after at the same spot makes a
+        // double-click. While armed, also the object that was under the click before it placed one.
+        struct LastClick {
+            std::chrono::steady_clock::time_point time;
+            cocos2d::CCPoint point;
+        };
+        std::optional<LastClick> m_lastClick;
+        struct PaintClick {
+            std::chrono::steady_clock::time_point time;
+            cocos2d::CCPoint point;
+            GameObject* target = nullptr;  // only compared with objects found again, never used blindly
+        };
+        std::optional<PaintClick> m_lastPaintClick;
+        GameObject* m_paintTarget = nullptr;        // what was under the current paint press
+        GameObject* m_doubleClickTarget = nullptr;  // the same for an armed double-click's first click
 
         bool m_leftDown = false;         // the left button is held, wherever it was pressed
         bool m_rightOwned = false;       // Carbon took the current right-button touch

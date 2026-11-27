@@ -67,7 +67,7 @@ namespace carbon::theme {
     constexpr float menuMinWidth = 60.f;
 
     // Item drawer, along the bottom of the screen.
-    constexpr float drawerHeight = 110.f;
+    constexpr float drawerHeight = 87.f;
     constexpr float drawerSlideDuration = 0.12f;  // seconds to slide in or out
     constexpr float drawerPadding = 4.f;          // inside the drawer's edges
     constexpr float drawerRowGap = 3.f;           // between the search row and the sections
@@ -94,12 +94,13 @@ namespace carbon::theme {
     constexpr float scrollbarOpacity = 0.6f;
 
     // Right settings panel, full height at the right edge of the screen.
-    constexpr float panelWidth = 130.f;
+    constexpr float panelWidth = 100.f;
+    constexpr float panelSlideDuration = 0.12f;  // seconds to slide in or out
     constexpr float panelPadding = 5.f;          // content inset from the panel's edges
     constexpr float panelSectionGap = 7.f;       // between sections, with a divider in the middle
     constexpr float panelRowHeight = 11.f;
     constexpr float panelRowGap = 2.f;           // between rows of controls
-    constexpr float panelFieldWidth = 34.f;
+    constexpr float panelFieldWidth = 30.f;
     constexpr float panelFieldHeight = 9.f;
     constexpr float panelButtonHeight = 11.f;
     constexpr float panelButtonPaddingX = 4.f;   // text inset inside a button
@@ -111,6 +112,14 @@ namespace carbon::theme {
     constexpr float chipCloseGap = 2.f;          // between a chip's number and its cross
     constexpr float zLayerButtonHeight = 10.f;
     constexpr float panelScrollStep = 24.f;      // points per wheel notch
+    constexpr float checkBoxSize = 6.f;
+    constexpr float checkBoxGap = 3.f;           // between a tick box and its label
+    constexpr float checkMarkStroke = 0.4f;      // half the width of the tick's lines
+    constexpr float parentChipOutline = 0.5f;    // the accent outline of a group parent's chip
+
+    // Dragging a number in the panel changes it by one per this many points, ten with Shift.
+    constexpr float scrubPointsPerStep = 3.f;
+    constexpr float scrubThreshold = 2.f;        // points the mouse moves before a press is a drag
 
     // Tooltips.
     constexpr float tooltipPadding = 3.f;

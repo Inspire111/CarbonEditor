@@ -1,6 +1,7 @@
 #include "input/InputRouter.hpp"
 
 #include "core/EditorBridge.hpp"
+#include "core/Theme.hpp"
 #include "input/HitTest.hpp"
 #include "ui/ContextMenu.hpp"
 #include "ui/LassoOverlay.hpp"
@@ -32,6 +33,14 @@ namespace {
     // How much Up and Down change a panel field's value, and with Shift held.
     constexpr int kFieldStep = 1;
     constexpr int kFieldShiftStep = 10;
+
+    // A second click this close to the first one, in points, is a double-click when it comes
+    // within Windows' double-click time.
+    constexpr float kDoubleClickDistance = 4.f;
+
+    std::chrono::milliseconds doubleClickTime() {
+        return std::chrono::milliseconds(GetDoubleClickTime());
+    }
 
     using MouseButton = MouseInputData::Button;
 
@@ -131,12 +140,22 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
         return ListenerResult::Stop;
     }
 
-    // Carbon's buttons and drawer cells take their own clicks through their menus. A click
-    // anywhere else on Carbon's UI (the rail's background, say) does nothing, in every state.
+    // Carbon's buttons and drawer cells take their own clicks through their menus. A press on a
+    // panel number drags it, or starts typing in it when released where it was. A click anywhere
+    // else on Carbon's UI (the rail's background, say) does nothing, in every state.
     if (m_hitTest.isMouseOverCarbonUI()) {
         if (button == MouseButton::Left) {
             this->resetLeft();
-            m_gesture = Gesture::OverUI;
+            auto mouse = geode::cocos::getMousePos();
+            auto field = m_bridge.isPlaytesting() ? std::nullopt : m_panel->fieldAt(mouse);
+            if (field) {
+                m_gesture = Gesture::FieldPress;
+                m_field = *field;
+                m_fieldStartX = mouse.x;
+            }
+            else {
+                m_gesture = Gesture::OverUI;
+            }
         }
         if (button == MouseButton::Right) m_rightOwned = true;
         ret = TouchAction::Swallow;
@@ -162,7 +181,8 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
             return ListenerResult::Stop;
         }
         case MouseButton::Left: {
-            // With an object armed, every press places it, on objects too (PLAN.md, spec table).
+            // With an object armed, every press places it, on objects too (PLAN.md, spec table),
+            // except the second press of a double-click on an object.
             if (m_bridge.armedObjectID() != 0) {
                 this->resetLeft();
                 ret = TouchAction::Swallow;
@@ -170,7 +190,18 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
                     m_gesture = Gesture::TouchControls;
                     return ListenerResult::Stop;
                 }
-                this->beginPaint(touch->getLocation());
+                auto point = touch->getLocation();
+                auto first = m_lastPaintClick;
+                m_lastPaintClick.reset();
+                auto now = std::chrono::steady_clock::now();
+                if (first && now - first->time <= doubleClickTime() && point.getDistance(first->point) <= kDoubleClickDistance) {
+                    m_gesture = Gesture::ArmedDoubleClick;
+                    m_start = point;
+                    m_startWorld = m_bridge.toWorld(point);
+                    m_doubleClickTarget = first->target;
+                    return ListenerResult::Stop;
+                }
+                this->beginPaint(point);
                 return ListenerResult::Stop;
             }
 
@@ -242,6 +273,29 @@ bool carbon::InputRouter::onTouchMoved(Touch* touch) {
             else this->paintTo(point);
             return ListenerResult::Stop;
 
+        case Gesture::FieldPress: {
+            // Moving sideways past the threshold turns the press into a drag of the number.
+            float distance = geode::cocos::getMousePos().x - m_fieldStartX;
+            if (std::abs(distance) <= theme::scrubThreshold) return ListenerResult::Stop;
+            if (m_panel->beginDrag(m_field)) {
+                m_gesture = Gesture::FieldDrag;
+                m_panel->dragTo(distance, shiftHeld());
+            }
+            else {
+                m_gesture = Gesture::OverUI;
+            }
+            return ListenerResult::Stop;
+        }
+
+        case Gesture::FieldDrag:
+            m_panel->dragTo(geode::cocos::getMousePos().x - m_fieldStartX, shiftHeld());
+            return ListenerResult::Stop;
+
+        case Gesture::ArmedDoubleClick:
+            // Moving away makes it no double-click, and nothing else either.
+            if (point.getDistance(m_start) > kDragThreshold) m_gesture = Gesture::OverUI;
+            return ListenerResult::Stop;
+
         case Gesture::ObjectDrag:
         case Gesture::OverUI:
             return ListenerResult::Stop;
@@ -284,6 +338,25 @@ bool carbon::InputRouter::onTouchEnded(Touch* touch) {
         case Gesture::Paint:
             m_gesture = Gesture::None;
             m_bridge.endStroke();
+            // A click, not a drag, on an object can start a double-click.
+            if (!m_paintMoved && m_paintTarget) {
+                m_lastPaintClick = PaintClick{std::chrono::steady_clock::now(), m_start, m_paintTarget};
+            }
+            return ListenerResult::Stop;
+
+        case Gesture::ArmedDoubleClick:
+            m_gesture = Gesture::None;
+            this->armedDoubleClick();
+            return ListenerResult::Stop;
+
+        case Gesture::FieldPress:
+            m_gesture = Gesture::None;
+            m_panel->editField(m_field);
+            return ListenerResult::Stop;
+
+        case Gesture::FieldDrag:
+            m_gesture = Gesture::None;
+            m_panel->endDrag();
             return ListenerResult::Stop;
 
         case Gesture::ObjectDrag:
@@ -320,13 +393,22 @@ bool carbon::InputRouter::onMouseButton(MouseInputData& data) {
         if (!press) m_leftClosedMenu = false;
     }
 
-    // Right-clicking an object in the drawer adds it to Favorites or takes it out. It is taken
-    // from the raw press, once, before any touch it would cause.
+    // Right-clicking an object in the drawer adds it to Favorites or takes it out, and
+    // right-clicking the panel opens its menu where it has one. Both are taken from the raw press,
+    // once, before any touch it would cause.
     if (press && data.button == MouseButton::Right && !m_leftDown && m_bridge.isFrontmost()) {
         auto mouse = geode::cocos::getMousePos();
         if (m_drawer->listContains(mouse)) {
             m_menu->close();
             m_drawer->rightClick(mouse);
+            return ListenerResult::Stop;
+        }
+        if (m_panel->contains(mouse)) {
+            m_menu->close();
+            // A field being typed in keeps what was typed.
+            m_panel->confirmEdit();
+            auto items = m_panel->menuItemsAt(mouse);
+            if (!items.empty()) m_menu->open(mouse, std::move(items), true);
             return ListenerResult::Stop;
         }
     }
@@ -516,7 +598,7 @@ void carbon::InputRouter::openContextMenu(CCPoint touchPoint) {
     auto stack = m_bridge.objectsAt(world);
     // Right-clicking the selection keeps it; right-clicking any other object selects it first.
     if (!stack.empty() && !this->anySelected(stack)) m_bridge.selectOnly(stack.front());
-    m_menu->open(geode::cocos::getMousePos(), world, !stack.empty());
+    m_menu->openEditMenu(geode::cocos::getMousePos(), world, !stack.empty());
 }
 
 bool carbon::InputRouter::anySelected(std::vector<GameObject*> const& stack) const {
@@ -527,6 +609,8 @@ bool carbon::InputRouter::anySelected(std::vector<GameObject*> const& stack) con
 
 void carbon::InputRouter::click(CCPoint world) {
     auto stack = m_bridge.objectsAt(world);
+    auto lastClick = m_lastClick;
+    m_lastClick.reset();
 
     if (stack.empty()) {
         // Shift-clicking empty space keeps the selection.
@@ -539,6 +623,18 @@ void carbon::InputRouter::click(CCPoint world) {
         return;
     }
 
+    // A second click soon after the first, at the same spot, opens the object's own settings, but
+    // only on an object with nothing stacked under it: on a stack, quick clicks step through it.
+    // A third click starts over.
+    auto now = std::chrono::steady_clock::now();
+    bool quick = lastClick && now - lastClick->time <= doubleClickTime() && m_start.getDistance(lastClick->point) <= kDoubleClickDistance;
+    if (quick && stack.size() == 1) {
+        m_bridge.selectOnly(stack.front());
+        m_bridge.openObjectSettings();
+        return;
+    }
+    m_lastClick = LastClick{now, m_start};
+
     // Clicking the only selected object again selects the one behind it, as in vanilla, and
     // wraps back to the top after the bottom one. Any other click selects the top object.
     auto current = std::find(stack.begin(), stack.end(), m_bridge.soleSelection());
@@ -550,9 +646,23 @@ void carbon::InputRouter::click(CCPoint world) {
     }
 }
 
+void carbon::InputRouter::armedDoubleClick() {
+    // The first click placed the armed object over the one double-clicked; that placement is taken
+    // back, and the object that was there opens its settings. The armed object stays armed.
+    auto target = m_doubleClickTarget;
+    m_doubleClickTarget = nullptr;
+    m_bridge.takeBackLastStroke();
+    auto stack = m_bridge.objectsAt(m_startWorld);
+    if (stack.empty()) return;
+    bool stillThere = std::find(stack.begin(), stack.end(), target) != stack.end();
+    m_bridge.selectOnly(stillThere ? target : stack.front());
+    m_bridge.openObjectSettings();
+}
+
 void carbon::InputRouter::pressObject(CCPoint world) {
     // Dragging from an object moves nothing. It keeps the selection when the drag starts on a
     // selected object, so a later move tool can drag it, and otherwise selects as a click would.
+    m_lastClick.reset();
     auto stack = m_bridge.objectsAt(world);
     if (this->anySelected(stack)) return;
 
@@ -585,11 +695,15 @@ void carbon::InputRouter::updateLasso(CCPoint touchPoint) {
 }
 
 void carbon::InputRouter::finishLasso(CCPoint touchPoint) {
+    m_lastClick.reset();
     m_lasso->hide();
     m_bridge.selectMany(m_bridge.objectsInRect(this->lassoRect(touchPoint)), shiftHeld());
 }
 
 void carbon::InputRouter::beginPaint(CCPoint touchPoint) {
+    // What was under the press before anything is placed, for a double-click.
+    auto under = m_bridge.objectsAt(m_bridge.toWorld(touchPoint));
+    m_paintTarget = under.empty() ? nullptr : under.front();
     m_gesture = Gesture::Paint;
     m_start = touchPoint;
     m_paintLast = touchPoint;
@@ -623,5 +737,6 @@ void carbon::InputRouter::paintTo(CCPoint touchPoint) {
 void carbon::InputRouter::resetLeft() {
     if (m_gesture == Gesture::Lasso) m_lasso->hide();
     if (m_gesture == Gesture::Paint) m_bridge.endStroke();
+    if (m_gesture == Gesture::FieldDrag) m_panel->endDrag();
     m_gesture = Gesture::None;
 }

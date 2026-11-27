@@ -17,10 +17,10 @@
 using namespace geode::prelude;
 
 namespace {
-    // Carbon's UI sits above the canvas overlays vanilla keeps (its rotate and scale controls),
-    // and the marquee above Carbon's UI.
+    // Carbon's UI sits above the canvas overlays vanilla keeps (its rotate and scale controls).
+    // The marquee draws on the canvas, under Carbon's UI.
     constexpr int kShellZOrder = 100;
-    constexpr int kLassoZOrder = 1000;
+    constexpr int kLassoZOrder = 90;
 
     using Clock = std::chrono::steady_clock;
 
@@ -84,6 +84,8 @@ bool carbon::CarbonEditor::takeVanillaAction(int action, bool down) {
 }
 
 void carbon::CarbonEditor::beforeUndoStep(bool undo, CCArray* list) {
+    // A number being dragged in the panel becomes its undo step first, so this undo takes it.
+    m_shell->panel()->endDrag();
     m_bridge.applyUndoStep(undo, list);
     // Any undo may change what the panel shows.
     m_shell->panel()->markDirty();

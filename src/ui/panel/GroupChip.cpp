@@ -29,8 +29,7 @@ bool carbon::GroupChip::init(Panel* owner, int group, bool partial, bool parent)
     m_drawing->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
     this->addChild(m_drawing);
 
-    // A group the selection is the parent of has its number in the semibold face.
-    m_label = Label::create(std::to_string(group), parent ? theme::fontSemibold : theme::fontRegular);
+    m_label = Label::create(std::to_string(group), theme::fontRegular);
     m_label->setScale(theme::bodyText / theme::fontEm);
     m_label->setAnchorPoint({0.f, 0.5f});
     m_label->setPosition({theme::chipPaddingX, theme::chipHeight / 2.f});
@@ -55,25 +54,30 @@ void carbon::GroupChip::redraw() {
     auto size = this->getContentSize();
     CCRect bounds{0.f, 0.f, size.width, size.height};
 
-    // Groups only some selected objects are in get an outline instead of a fill.
-    if (m_partial) {
+    auto fill = m_partial ? theme::bgPanel : theme::bgSection;
+    if (m_bSelected) fill = theme::bgPressed;
+    else if (m_overChip) fill = theme::bgHover;
+    CCRect inner{theme::dividerWidth, theme::dividerWidth, size.width - 2 * theme::dividerWidth, size.height - 2 * theme::dividerWidth};
+
+    if (m_parent) {
+        // A group the object is the parent of is drawn in the accent.
+        drawRoundedRect(m_drawing, bounds, theme::cornerRadius, theme::toColor4F(theme::accent));
+        CCRect fillRect{
+            theme::parentChipOutline, theme::parentChipOutline,
+            size.width - 2 * theme::parentChipOutline, size.height - 2 * theme::parentChipOutline,
+        };
+        drawRoundedRect(m_drawing, fillRect, theme::cornerRadius, theme::toColor4F(fill));
+        drawRoundedRect(m_drawing, fillRect, theme::cornerRadius, theme::toColor4F(theme::accent, theme::accentSoftOpacity));
+    }
+    else if (m_partial) {
+        // Groups only some selected objects are in get an outline instead of a fill.
         drawRoundedRect(m_drawing, bounds, theme::cornerRadius, theme::toColor4F(theme::border));
-        auto inner = theme::bgPanel;
-        if (m_bSelected && m_overCross) inner = theme::bgPressed;
-        else if (m_overChip) inner = theme::bgHover;
-        drawRoundedRect(
-            m_drawing,
-            {theme::dividerWidth, theme::dividerWidth, size.width - 2 * theme::dividerWidth, size.height - 2 * theme::dividerWidth},
-            theme::cornerRadius, theme::toColor4F(inner)
-        );
+        drawRoundedRect(m_drawing, inner, theme::cornerRadius, theme::toColor4F(fill));
     }
     else {
-        auto fill = theme::bgSection;
-        if (m_bSelected && m_overCross) fill = theme::bgPressed;
-        else if (m_overChip) fill = theme::bgHover;
         drawRoundedRect(m_drawing, bounds, theme::cornerRadius, theme::toColor4F(fill));
     }
-    m_label->setColor(m_partial ? theme::textSecondary : theme::textPrimary);
+    m_label->setColor(m_parent ? theme::accent : m_partial ? theme::textSecondary : theme::textPrimary);
 
     // The cross, brighter while the mouse is on it.
     float half = theme::chipCloseSize / 2.f;

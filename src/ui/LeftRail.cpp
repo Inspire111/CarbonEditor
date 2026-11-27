@@ -8,10 +8,11 @@ using namespace geode::prelude;
 
 using VanillaButton = carbon::EditorBridge::VanillaButton;
 
-carbon::LeftRail::LeftRail(EditorBridge& bridge) : m_bridge(bridge) {}
+carbon::LeftRail::LeftRail(EditorBridge& bridge, std::function<void()> onToggleUI)
+    : m_bridge(bridge), m_onToggleUI(std::move(onToggleUI)) {}
 
-carbon::LeftRail* carbon::LeftRail::create(EditorBridge& bridge) {
-    auto ret = new LeftRail(bridge);
+carbon::LeftRail* carbon::LeftRail::create(EditorBridge& bridge, std::function<void()> onToggleUI) {
+    auto ret = new LeftRail(bridge, std::move(onToggleUI));
     if (ret->init()) {
         ret->autorelease();
         return ret;
@@ -52,6 +53,16 @@ bool carbon::LeftRail::init() {
     m_unlink->setPulseOnClick(true);
     m_enableLink = this->addButton(Icon::Toggle, [&bridge] { bridge.press(VanillaButton::EnableLink); });
 
+    m_toggleMenu = CCMenu::create();
+    m_toggleMenu->setPosition({0.f, 0.f});
+    m_toggleMenu->ignoreAnchorPointForPosition(false);
+    m_toggleMenu->setAnchorPoint({0.f, 0.f});
+    this->addChild(m_toggleMenu);
+    m_toggleUI = IconButton::create(Icon::Eye, theme::railButton, [this] {
+        if (m_onToggleUI) m_onToggleUI();
+    });
+    m_toggleMenu->addChild(m_toggleUI);
+
     for (int i = 0; i < 2; ++i) {
         auto divider = CCLayerColor::create(ccc4(theme::border.r, theme::border.g, theme::border.b, 255));
         this->addChild(divider);
@@ -74,6 +85,7 @@ void carbon::LeftRail::layout(CCSize screen) {
     m_border->setContentSize({theme::dividerWidth, screen.height});
     m_border->setPosition({theme::railWidth - theme::dividerWidth, 0.f});
     m_menu->setContentSize({theme::railWidth, screen.height});
+    m_toggleMenu->setContentSize({theme::railWidth, screen.height});
 
     // Buttons stack down from the top, in three groups with a divider between groups.
     std::vector<std::vector<IconButton*>> groups{
@@ -96,6 +108,25 @@ void carbon::LeftRail::layout(CCSize screen) {
             top -= theme::railButton + theme::railGap;
         }
     }
+    // The UI toggle sits alone at the bottom.
+    m_toggleUI->setPosition({x, theme::railGap + theme::railButton / 2.f});
+}
+
+void carbon::LeftRail::setUIHidden(bool hidden) {
+    m_uiHidden = hidden;
+    m_background->setVisible(!hidden);
+    m_border->setVisible(!hidden);
+    m_menu->setVisible(!hidden);
+    this->refresh();
+    m_toggleUI->setIcon(hidden ? Icon::EyeOff : Icon::Eye);
+    m_toggleUI->setActive(hidden);
+}
+
+bool carbon::LeftRail::contains(CCPoint screenPoint) {
+    if (!m_uiHidden) return this->boundingBox().containsPoint(screenPoint);
+    auto size = m_toggleUI->getContentSize();
+    auto origin = m_toggleUI->convertToWorldSpace({0.f, 0.f});
+    return CCRect{origin.x, origin.y, size.width, size.height}.containsPoint(screenPoint);
 }
 
 void carbon::LeftRail::refresh() {
@@ -119,5 +150,6 @@ void carbon::LeftRail::refresh() {
     m_enableLink->setVisible(m_bridge.isShown(VanillaButton::EnableLink));
     m_enableLink->setEnabled(m_bridge.isEnabled(VanillaButton::EnableLink));
     m_enableLink->setActive(m_bridge.areLinkControlsOn());
-    m_dividers[1]->setVisible(m_link->isVisible() || m_unlink->isVisible() || m_enableLink->isVisible());
+    m_dividers[1]->setVisible(!m_uiHidden && (m_link->isVisible() || m_unlink->isVisible() || m_enableLink->isVisible()));
+    m_dividers[0]->setVisible(!m_uiHidden);
 }

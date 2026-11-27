@@ -11,5 +11,8 @@ namespace carbon {
         Paint,          // an object is armed: places it in every grid cell the press crosses
         TouchControls,  // a vanilla rotate/scale/transform control owns the touch
         OverUI,         // pressed on Carbon's UI: does nothing until released
+        FieldPress,     // pressed on a panel number, not yet dragged: a click there starts typing
+        FieldDrag,      // dragging a panel number sideways to change it
+        ArmedDoubleClick,  // the second press of a double-click on an object while one is armed
     };
 }

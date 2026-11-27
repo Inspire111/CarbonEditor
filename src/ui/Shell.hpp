@@ -30,6 +30,10 @@ namespace carbon {
         Drawer* drawer() const { return m_drawer; }
         Panel* panel() const { return m_panel; }
 
+        // Hides Carbon's UI, all but the rail's button that shows it again.
+        void setUIHidden(bool hidden);
+        bool isUIHidden() const { return m_uiHidden; }
+
     private:
         Shell(EditorUI* ui, EditorBridge& bridge, CarbonEditor& editor);
         bool init() override;
@@ -40,6 +44,7 @@ namespace carbon {
         void hideVanillaUI();
         bool shouldHide(cocos2d::CCNode* node) const;
         void layout(cocos2d::CCSize screen);
+        void layoutBesidePanel();
         void updateCanvas();
 
         EditorUI* m_ui;
@@ -51,6 +56,8 @@ namespace carbon {
         ContextMenu* m_contextMenu = nullptr;
         Drawer* m_drawer = nullptr;
         Panel* m_panel = nullptr;
+        bool m_uiHidden = false;
+        float m_panelReserved = -1.f;  // the screen width kept for the panel, laid out for
         cocos2d::CCSize m_screen;
         cocos2d::CCRect m_canvas;
         std::unordered_set<cocos2d::CCNode*> m_reportedNodes;

@@ -163,6 +163,17 @@ void carbon::drawIcon(CCDrawNode* node, Icon icon, CCPoint center, float size, c
             pen.polyline({{-0.8f, 0.f}, {0.f, -0.4f}, {0.8f, 0.f}});
             pen.polyline({{-0.8f, -0.35f}, {0.f, -0.75f}, {0.8f, -0.35f}});
             break;
+        case Icon::Eye:
+        case Icon::EyeOff: {
+            // An eye: two arcs meeting at the corners, and the iris. Hidden crosses it out.
+            auto upper = Pen::arc(0.f, -0.55f, 1.f, kPi * 0.19f, kPi * 0.81f);
+            auto lower = Pen::arc(0.f, 0.55f, 1.f, kPi * 1.19f, kPi * 1.81f);
+            pen.polyline(upper);
+            pen.polyline(lower);
+            pen.ring(0.f, 0.f, 0.22f);
+            if (icon == Icon::EyeOff) pen.line(-0.7f, -0.7f, 0.7f, 0.7f, 1.2f);
+            break;
+        }
     }
 }
 

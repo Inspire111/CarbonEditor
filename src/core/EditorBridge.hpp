@@ -1,11 +1,13 @@
 #pragma once
 
 #include "core/ObjectState.hpp"
+#include "core/PropertyUndo.hpp"
 
 #include <Geode/Geode.hpp>
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace carbon {
@@ -95,6 +97,9 @@ namespace carbon {
         // locked layer, the object limit), so the stroke stops rather than open one per cell.
         bool placeAt(cocos2d::CCPoint touchPoint);
         void endStroke();
+        // Takes the last stroke's placement back, when it placed something and nothing happened
+        // since: a double-click while armed meant the object under it, not a new one.
+        bool takeBackLastStroke();
         // The editor grid's cell size, in level units.
         float gridSize() const;
 
@@ -160,29 +165,45 @@ namespace carbon {
         // Every selected object, in vanilla's order.
         std::vector<GameObject*> selection() const;
         ObjectFacts facts(GameObject* object) const;
-        std::string levelName() const;
-        int levelObjectCount() const;
 
         // The values the panel accepts. Vanilla's objects take group IDs 1 to 9999.
         static constexpr int kMinGroup = 1;
         static constexpr int kMaxGroup = 9999;
-        static constexpr int kMinEditorLayer = 0;
-        static constexpr int kMaxEditorLayer = 9999;
-        static constexpr int kMinZOrder = -9999;
-        static constexpr int kMaxZOrder = 9999;
+        static constexpr int kMaxGroupIDOffset = 9999;
+        struct Range {
+            int min;
+            int max;
+        };
+        static Range range(ObjectValue value);
 
-        // Panel edits. Each runs what vanilla's Edit Group popup runs for the same change on every
-        // given object, then what that popup runs when it closes, and records one undo step, since
-        // vanilla records none for these. Objects the edit leaves as they were stay out of the step.
+        // Panel edits. Each runs what vanilla's popups run for the same change on every given
+        // object, then what the Edit Group popup runs when it closes, and records one undo step,
+        // since vanilla records none for these. Objects the edit leaves as they were stay out of
+        // the step.
         void addGroup(std::vector<GameObject*> const& objects, int group);
+        // Paste Groups: adds every group, in order, as one edit.
+        void addGroups(std::vector<GameObject*> const& objects, std::vector<int> const& groups);
         void removeGroup(std::vector<GameObject*> const& objects, int group);
-        void setEditorLayer(std::vector<GameObject*> const& objects, int layer);
-        void setEditorLayer2(std::vector<GameObject*> const& objects, int layer);
+        // Makes the object the group's parent, or takes that away when it is one already.
+        void toggleGroupParent(GameObject* object, int group);
+        void setValue(std::vector<GameObject*> const& objects, ObjectValue value, int to);
         // A ZLayer value. Objects whose Z layer vanilla keeps fixed don't change.
         void setZLayer(std::vector<GameObject*> const& objects, int zLayer);
-        void setZOrder(std::vector<GameObject*> const& objects, int zOrder);
-        // The lowest group ID no object uses yet, the one vanilla's Edit Group popup offers.
+        void setFlag(std::vector<GameObject*> const& objects, ObjectFlag flag, bool on);
+
+        // A value the player drags. Each move sets every object to its value from before the drag
+        // plus the offset, and the end records one undo step for the whole drag.
+        void beginDrag(std::vector<GameObject*> const& objects);
+        void dragValue(ObjectValue value, int offset);
+        void endDrag();
+
+        // The lowest group ID no object uses yet, from the level's GroupID Offset up, as vanilla's
+        // Edit Group popup offers it.
         int nextFreeGroup() const;
+        // The level's GroupID Offset, where Next Free starts (vanilla's Group ID options). A level
+        // setting, so vanilla keeps no undo for it either.
+        int groupIDOffset() const;
+        void setGroupIDOffset(int offset);
 
         // Called by the hook on vanilla's undo handler, before it runs: if the step it is about
         // to take from the end of the list is a panel step, takes back what it changed (undo) or
@@ -193,15 +214,16 @@ namespace carbon {
         enum class Popup {
             EditObject,   // vanilla's Edit Object button: a trigger's settings, or the color popup
             EditSpecial,  // vanilla's Edit Special button: extra settings some objects have
-            EditGroup,    // vanilla's Edit Group button
             Colors,       // the color popup itself, as Edit Object opens it for colorable objects
             LiveColors,   // vanilla's live color and HSV button
-            Options,      // the Extra object options, as the Edit Group popup opens them
-            Options2,     // Extra 2, the same
         };
         // Whether the popup would open for the selection, by vanilla's own checks.
         bool canOpen(Popup popup) const;
         void open(Popup popup);
+        // What double-clicking the selected object opens: a trigger's settings (Edit Object), the
+        // extra settings of objects that have them (Edit Special), and Edit Object for the rest,
+        // which is the color popup for plain objects.
+        void openObjectSettings();
 
     private:
         cocos2d::CCMenuItem* vanillaButton(VanillaButton button) const;
@@ -214,18 +236,32 @@ namespace carbon {
         void storeSoleSelectionAsSingle();
         void mergeStrokeUndo(cocos2d::CCObject* marker);
 
+        // What an edit changed that vanilla's popups refresh more for.
+        struct EditEffects {
+            bool groups = false;    // groups or group parents
+            bool channels = false;  // trigger channels, which the spawn order follows
+            void add(ObjectState const& before, ObjectState const& after);
+        };
+
         ObjectState readState(GameObject* object) const;
         // Changes what differs between `from` and `to` on the object to its `to` value, through
-        // vanilla's group logic, and leaves everything else as it is now (vanilla's popups may have
-        // changed it since, without an undo step). True if its groups or group parents changed.
-        bool applyChange(GameObject* object, ObjectState const& from, ObjectState const& to);
+        // vanilla's logic, and leaves everything else as it is now (vanilla's popups may have
+        // changed it since, without an undo step).
+        void applyChange(GameObject* object, ObjectState const& from, ObjectState const& to);
+        void writeValue(GameObject* object, ObjectValue value, int to);
+        void writeFlag(GameObject* object, ObjectFlag flag, bool on);
         void editObjects(std::vector<GameObject*> const& objects, std::function<void(GameObject*)> const& change);
-        void finishPropertyEdit(bool groupsChanged);
+        void record(std::vector<PropertyUndo::Change> changes, EditEffects effects);
+        void finishPropertyEdit(EditEffects effects);
         void notePopupOpened(int sound);
 
         EditorUI* m_ui;
         bool m_strokeActive = false;
         // The newest undo step when the stroke began (retained), or null if there was none.
         cocos2d::CCObject* m_strokeMarker = nullptr;
+        geode::Ref<cocos2d::CCObject> m_lastStroke;  // the last stroke's undo step, if it placed anything
+        // The objects a drag changes, with their states from before it.
+        bool m_dragging = false;
+        std::vector<std::pair<geode::Ref<GameObject>, ObjectState>> m_drag;
     };
 }

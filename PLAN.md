@@ -32,14 +32,15 @@ The editor has no modes: whether a drawer item is armed decides what the left mo
 | MB1 drag from empty space | Lasso select | Paint-place: one object per grid cell crossed |
 | Shift + MB1 drag from empty space | Lasso that adds to the selection | Same as MB1 drag |
 | MB1 drag starting on an object | Select that object only, no lasso, no move | Paint-place |
-| MB1 click on the only selected object | Select the object behind it in the stack, wrapping back to the top (as vanilla does) | Place, as any click does |
+| MB1 click on the only selected object | Select the object behind it in the stack, wrapping back to the top (as vanilla does), however fast the clicks come | Place, as any click does |
+| MB1 double-click on an object with nothing stacked under it | Open its own settings: Edit Object for triggers, Edit Special for objects that have it, Edit Object for the rest (the color popup) | Open the settings of the object under it; the first click's placement is taken back |
 | Right click on object | Context menu; the object is selected first if it was not | Same |
 | Right click on empty space | Menu with only Paste, pasting at the cursor | Same |
 | Space | Open the drawer and focus its search | Close the drawer (Space never types into search) |
 | Deselect shortcut | Deselect all | Deselect all and disarm the item |
 | Esc | Close the drawer or menu that is open | Disarm the item |
 
-**Context menu order:** Deselect, Go To Layer · Copy, Paste, Duplicate · Copy Values, Paste State, Paste Color. Paste lands at the cursor position where the menu was opened. On empty space the menu holds only Paste.
+**Context menu order:** Go To Layer, Deselect · Copy, Paste, Duplicate · Copy Values, Paste State, Paste Color (Go To Layer moved first on 27 Nov 2026). Paste lands at the cursor position where the menu was opened. On empty space the menu holds only Paste.
 
 **UI that stays:** music playback, playtest (with its stop and pause states), link controls (link, unlink, enable link), layer controls (prev, next, layer label, lock), plus the settings and pause buttons shown in the mockup.
 
@@ -177,8 +178,8 @@ GD lays out UI in points: about 569 × 320 at 16:9, so one point is about 3.4 pi
 | Small text | 3.8 pt (about 13 px) |
 | Section title | 5 pt, semibold |
 | Left rail | 26 pt wide, 18 pt square buttons, 4 pt gaps |
-| Right panel | 130 pt wide (about 23% of the screen), full height, scrolls |
-| Drawer | Full width left of the panel, 110 pt tall when open, slides in over 0.12 s |
+| Right panel | 100 pt wide (about 18% of the screen), full height, scrolls (130 pt until 27 Nov 2026) |
+| Drawer | Full width between the rail and the panel, 87 pt tall when open (one row less than the first 110 pt), slides in over 0.12 s |
 | Object cell in the drawer | 20 pt square, 3 pt gap |
 | Row height in panel and menus | 11 pt |
 | Corner radius | 1.5 pt on fields and buttons, 0 on panels |
@@ -424,6 +425,40 @@ Added after the second in-game test (requested then):
 - The panel reads the selection again when it changes, after each edit, undo or redo, when a popup closes, and every 0.25 s for selections of up to 2,000 objects, so changes from vanilla's popups and Paste State show. It is remade only when what it shows changes, so painting doesn't remake it for every object placed.
 - Inter's converted font had only ASCII and the bullet. `mod.json` now asks for the em dash, en dash, ellipsis, middle dot and multiplication sign too (`charset`).
 - The drawer now ends at the panel, the layer bar sits at the panel's edge, and the context menu opens only left of the panel. During a playtest the panel shows but its controls are off.
+
+Changed after the in-game test (requested on 27 Nov 2026; passed in game on 27 Nov 2026, after the fix below for stepping through stacks). Some notes above describe the first version; these replace them where they differ:
+
+- **Sizes:** the panel is 100 pt wide (was 130) and the drawer 87 pt tall, one row of objects less (was 110).
+- **Dragging numbers**, as in DaVinci Resolve: pressing a panel number and dragging it sideways changes it by 1 per 3 points (10 with Shift). A click without a drag starts typing instead. The fields take no clicks of their own: InputRouter tells a drag from a click (gestures `FieldPress` and `FieldDrag`), and a field only becomes a text box while typing. During a drag every selected object shows the change at once, and the drag records one undo step when it ends. Objects that differed each move by the same amount, and the field shows that amount (`+3`). An undo pressed during a drag ends the drag first and takes it back.
+- **Context menu:** Go To Layer now comes before Deselect. Its rows are generic items now, so the panel can open it with rows of its own.
+- **Groups:**
+  - The Edit group button is gone. A GroupID offset field takes its place: vanilla's per-level Group ID offset (`LevelSettingsObject::m_nextFreeID`), which `getNextFreeGroupID` starts from (read from the binary), from 0 to 9999. It is a level setting, so it has no undo step, as in vanilla.
+  - Right-clicking the Groups section opens a menu with Copy Groups and Paste Groups. Copy copies every group the panel shows. Paste adds them to each selected object, as one undo step, keeping each object's own groups up to vanilla's limit of 10. The copied groups last while the game runs, so they can go to another level.
+  - Clicking a chip (not its cross) makes the object the group's parent, or takes that away. It works with one object selected, as vanilla's Add Group Parent (`onAddGroupParent`) does. Carbon calls `setGroupParent` and then `promoteGroupParent`, so the object becomes the group's first parent in one click, where vanilla needs two presses when the group already has another parent. A parent's chip is drawn in the accent orange instead of the semibold number.
+- **Flow Control**, a new section below Layers. Each edit is plain field writes in vanilla too (read from the binary), and all are undoable, through the same undo step as groups and layers:
+  - Channel: only shown for triggers vanilla can order (`canBeOrdered`), as in the Edit Group popup's `updateOrderChannel`. It sets `m_channelValue`, and a changed channel sets `m_spawnOrderObjectsChanged`, as the popup does when it closes.
+  - Enter Channel (`m_enterChannel`) and Material (`m_objectMaterial`): every object. These are the Extra 2 popup's properties 343 and 446.
+  - Control ID (`m_controlID`, property 534): only triggers (class type Effect) have one.
+  - Tick boxes for Don't Fade, Don't Enter, No Touch and Hide, the Extra popup's toggles. A click turns the option on for every selected object, or off when all have it on already. No Touch takes the object out of its section, changes it and puts it back, as vanilla's `onDisableObject` does. The Advanced section no longer lists these four.
+- **Object section removed.** Double-clicking an object opens its own settings instead: Edit Object for triggers, Edit Special for objects that have it, and Edit Object for the rest, which is the color popup for plain blocks. A double-click is a second click within Windows' double-click time at the same spot (4 points). It opens the object the first click started from, so double-clicking the selected object of a stack opens that object, not the one the first click cycled to.
+- **Marquee:** it now draws under Carbon's UI (z order 90, below the shell's 100).
+
+Changed after the second in-game test (requested on 27 Nov 2026; passed in game on 27 Nov 2026):
+
+- **Double-click only on single objects.** Quick clicks on a stack step through it again, as before the first change; only an object with nothing stacked under it opens its settings on a double-click. To reach a stacked object's settings, step to it, then use Go To Layer or double-click it there. The rule about which object of a stack opens is gone.
+- **Double-click while armed.** The first click places the armed object as usual. A second click within the double-click time at the same spot, when the first one landed on an object, places nothing: the first click's placement is taken back (vanilla's undo of that one step, which is also removed from the redo list) and the object that was under it opens its settings. The armed object stays armed.
+- **Search arms its best match** (with no query too, since the third test). While the drawer's search has a query, its best match is highlighted and armed, so a click on the canvas places it at once. Space reopens the drawer with the last search and arms its best match again. The arrow keys arm the object they highlight, and Enter still arms it.
+- **Toggle UI button** at the bottom of the rail (an eye). It hides all of Carbon's UI but itself, so the level fills the screen; the drawer steps aside as for a playtest and keeps the armed object, the panel drops a field being typed in, and the context menu closes. Pressing it again brings everything back.
+- **Advanced is gone.** Its options are tick boxes now, in two new sections after Flow Control, and its Extra and Extra 2 buttons went too, since Flow Control and these sections hold what those popups set:
+  - Visual Options: No Effects, High Detail, No Glow, No Particles, No Audio Scale, Scale Stick.
+  - Gameplay Options: Group Parent, Area Parent, Don't Boost X and Y, Passable, Non-Stick X and Y, Extra Sticky, Ice Block, Grip Slope, Extended Collision, and for triggers only Single PTouch and Center Effect.
+  - Every toggle in vanilla's Extra popup is a plain field write (read from the binary), except No Touch and Extended Collision, which take the object out of its section and put it back (`onDisableObject`, `onExtendedCollision`). Single PTouch and Center Effect are trigger fields, which vanilla sets only on class type Effect. Group Parent here is the object's own flag, vanilla's Extra toggle, apart from the per-group parent that clicking a chip sets.
+  - All of them share one undo step type with the panel's other edits. A tick box whose label doesn't fit half the row takes a row of its own.
+
+Changed after the third in-game test (requested on 27 Nov 2026; passed in game on 27 Nov 2026):
+
+- **Space arms something with no search too:** the first favorite, or the basic block (ID 1) when there are no favorites. Clearing the search arms it again. It is highlighted where it shows, and armed even when its section is collapsed.
+- **The panel slides away with nothing selected**, in 0.12 s like the drawer, and slides back on the next selection. It keeps the last selection's contents while it slides out, takes no input then, and drops a field being typed in. The level summary it used to show with nothing selected is gone. The canvas follows the slide, the layer bar keeps to the canvas's top right, and the drawer and context menu use the panel's width only while the panel shows: the drawer narrows as the panel starts sliding in and widens once it's gone, so the two never overlap. With Carbon's UI hidden, the panel slides away too.
 
 ### Phase 7 — Hardening and release
 

@@ -22,6 +22,8 @@ namespace carbon {
         Lock,
         Unlock,
         Layers,
+        Eye,     // Carbon's UI shown
+        EyeOff,  // hidden
     };
 
     void drawIcon(cocos2d::CCDrawNode* node, Icon icon, cocos2d::CCPoint center, float size, cocos2d::ccColor4F color);

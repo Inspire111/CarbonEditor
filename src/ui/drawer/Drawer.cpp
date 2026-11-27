@@ -27,6 +27,7 @@ namespace {
     constexpr char const* kSearchPlaceholder = "Search objects";
     constexpr char const* kFavoritesHint = "Right-click an object to add it here";
     constexpr std::size_t kMaxQueryLength = 40;
+    constexpr int kDefaultObjectID = 1;  // the basic block, armed when Space opens the drawer with no favorites
 
     // Room for the magnifier at the start of the search field.
     constexpr float kSearchIconSlot = carbon::theme::searchIconSize + 2 * carbon::theme::searchPaddingX;
@@ -223,7 +224,8 @@ void carbon::Drawer::drawSearchField(bool focused) {
 }
 
 void carbon::Drawer::open(bool focusSearch) {
-    if (m_open) return;
+    // While Carbon's UI is hidden the drawer stays away.
+    if (m_open || m_away) return;
     this->syncCatalog();
 
     m_open = true;
@@ -234,8 +236,38 @@ void carbon::Drawer::open(bool focusSearch) {
 
     if (!focusSearch) return;
     m_search->focus();
-    // Typing replaces the last search; Esc or Backspace clears it.
+    // Typing replaces the last search; Esc or Backspace clears it. Its best match is armed again.
     m_search->setSelection(0, static_cast<int>(m_search->getString().size()));
+    this->armTopResult();
+}
+
+void carbon::Drawer::armTopResult() {
+    // While searching, the best match is highlighted and armed, so a click on the canvas places it.
+    // With no search, the first favorite is, or the basic block when there are none.
+    if (!m_open) return;
+    ObjectCell* cell = nullptr;
+    if (!m_query.empty()) {
+        if (!m_rows.empty()) cell = this->cellAt(GridPosition{0, 0});
+    }
+    else if (!m_sections.empty() && !m_sections.front().cells.empty()) {
+        cell = m_sections.front().cells.front();
+    }
+    else {
+        for (std::size_t i = 1; i < m_sections.size() && !cell; ++i) {
+            for (auto candidate : m_sections[i].cells) {
+                if (candidate->objectID() == kDefaultObjectID) {
+                    cell = candidate;
+                    break;
+                }
+            }
+        }
+    }
+    if (!cell) return;
+    // It is highlighted only where it shows (its section may be collapsed), but armed either way.
+    this->setHighlight(cell);
+    if (!this->highlightPosition()) this->setHighlight(nullptr);
+    m_bridge.arm(cell->objectID());
+    this->updateArmed(false);
 }
 
 void carbon::Drawer::close() {
@@ -328,8 +360,13 @@ bool carbon::Drawer::moveHighlight(int dx, int dy) {
         position->column = std::min(position->column, m_rows[position->row].count - 1);
     }
 
+    // The highlighted object is the armed one.
     auto cell = this->cellAt(*position);
     this->setHighlight(cell);
+    if (cell) {
+        m_bridge.arm(cell->objectID());
+        this->updateArmed(false);
+    }
     this->reveal(position->row);
     // The keyboard took over from the mouse, until it moves again.
     m_hasHoverPoint = false;
@@ -374,9 +411,9 @@ void carbon::Drawer::reveal(std::size_t row) {
 }
 
 void carbon::Drawer::refresh(float dt) {
-    // The canvas belongs to the playtest. The drawer steps aside, keeping the armed object, and
-    // comes back when the playtest stops.
-    bool playtesting = m_bridge.isPlaytesting();
+    // The canvas belongs to the playtest, and with Carbon's UI hidden to the level. The drawer
+    // steps aside, keeping the armed object, and comes back afterwards.
+    bool playtesting = m_bridge.isPlaytesting() || m_away;
     if (m_open && playtesting) {
         this->hide();
         m_reopenAfterPlaytest = true;
@@ -558,6 +595,7 @@ void carbon::Drawer::onSearchChanged(std::string const& text) {
     // New results start at the top.
     m_scroll = m_scrollTarget = 0.f;
     this->relayout();
+    this->armTopResult();
 }
 
 void carbon::Drawer::refilter() {
@@ -779,8 +817,15 @@ void carbon::Drawer::onCellClicked(ObjectCell* cell) {
     if (!m_open) return;
     // Clicking the armed object again disarms it.
     int id = cell->objectID();
-    if (m_bridge.armedObjectID() == id) m_bridge.disarm();
-    else m_bridge.arm(id);
+    if (m_bridge.armedObjectID() == id) {
+        m_bridge.disarm();
+        this->setHighlight(nullptr);
+    }
+    else {
+        m_bridge.arm(id);
+        // The highlight follows, so it never marks an object other than the armed one.
+        if (m_highlight) this->setHighlight(cell);
+    }
     this->updateArmed(false);
 }
 

@@ -1,14 +1,15 @@
 #include "ui/panel/Panel.hpp"
 
 #include "core/Theme.hpp"
-#include "data/ObjectNames.hpp"
 #include "ui/panel/GroupChip.hpp"
+#include "ui/widgets/CheckBox.hpp"
 #include "ui/widgets/NumberField.hpp"
 #include "ui/widgets/TextButton.hpp"
 #include "ui/widgets/Tooltip.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 using namespace geode::prelude;
 
@@ -23,6 +24,7 @@ namespace {
     constexpr float kAddFieldWidth = 24.f;  // the group ID field
     constexpr float kZLayerGap = 1.f;       // between the Z layer buttons
     constexpr float kScrollSnap = 0.25f;    // smooth scrolling stops this close to its target
+    constexpr int kFastDragStep = 10;       // what one step of a drag changes with Shift held
 
     // Values changed elsewhere (vanilla's popups, its Paste State) show after at most this long. A
     // larger selection is only read again when Carbon sees it change, since reading it takes time.
@@ -30,6 +32,18 @@ namespace {
     constexpr std::size_t kPollLimit = 2000;
 
     constexpr int kTooltipZOrder = 100;
+
+    float easeOut(float t) {
+        float inverse = 1.f - t;
+        return 1.f - inverse * inverse * inverse;
+    }
+
+    // The groups Copy Groups copied, for Paste Groups. Kept while the game runs, so they can go to
+    // another level too.
+    std::vector<int>& copiedGroups() {
+        static std::vector<int> groups;
+        return groups;
+    }
 
     // The Z layers vanilla's Edit Group popup offers, back to front.
     struct ZLayerName {
@@ -76,43 +90,30 @@ namespace {
         return text;
     }
 
-    char const* optionName(carbon::ObjectOption option) {
-        using carbon::ObjectOption;
-        switch (option) {
-            case ObjectOption::DontFade: return "Don't Fade";
-            case ObjectOption::DontEnter: return "Don't Enter";
-            case ObjectOption::NoEffects: return "No Effects";
-            case ObjectOption::GroupParent: return "Group Parent";
-            case ObjectOption::AreaParent: return "Area Parent";
-            case ObjectOption::HighDetail: return "High Detail";
-            case ObjectOption::NoGlow: return "No Glow";
-            case ObjectOption::NoTouch: return "No Touch";
-            case ObjectOption::Passable: return "Passable";
-            case ObjectOption::Hide: return "Hide";
-            case ObjectOption::NonStickX: return "Non-Stick X";
-            case ObjectOption::NonStickY: return "Non-Stick Y";
-            case ObjectOption::ExtraSticky: return "Extra Sticky";
-            case ObjectOption::IceBlock: return "Ice Block";
-            case ObjectOption::GripSlope: return "Grip Slope";
-            case ObjectOption::ScaleStick: return "Scale Stick";
-            case ObjectOption::DontBoostX: return "Don't Boost X";
-            case ObjectOption::DontBoostY: return "Don't Boost Y";
-            case ObjectOption::NoParticles: return "No Particles";
-            case ObjectOption::NoAudioScale: return "No Audio Scale";
-            case ObjectOption::ExtendedCollision: return "Extended Collision";
-            case ObjectOption::Count: break;
+    // The object value a field edits; the group fields edit none.
+    std::optional<carbon::ObjectValue> objectValue(carbon::Panel::Field field) {
+        using Field = carbon::Panel::Field;
+        using carbon::ObjectValue;
+        switch (field) {
+            case Field::EditorLayer: return ObjectValue::EditorLayer;
+            case Field::EditorLayer2: return ObjectValue::EditorLayer2;
+            case Field::ZOrder: return ObjectValue::ZOrder;
+            case Field::Channel: return ObjectValue::Channel;
+            case Field::EnterChannel: return ObjectValue::EnterChannel;
+            case Field::Material: return ObjectValue::Material;
+            case Field::ControlID: return ObjectValue::ControlID;
+            case Field::AddGroup:
+            case Field::GroupIDOffset:
+                return std::nullopt;
         }
-        return "";
+        return std::nullopt;
     }
 
-    std::string withThousands(int value) {
-        auto digits = std::to_string(std::abs(value));
-        std::string text;
-        for (std::size_t i = 0; i < digits.size(); ++i) {
-            if (i > 0 && (digits.size() - i) % 3 == 0) text += ',';
-            text += digits[i];
-        }
-        return value < 0 ? "-" + text : text;
+    carbon::EditorBridge::Range fieldRange(carbon::Panel::Field field) {
+        using Field = carbon::Panel::Field;
+        if (auto value = objectValue(field)) return carbon::EditorBridge::range(*value);
+        if (field == Field::GroupIDOffset) return {0, carbon::EditorBridge::kMaxGroupIDOffset};
+        return {carbon::EditorBridge::kMinGroup, carbon::EditorBridge::kMaxGroup};
     }
 
     ccColor4B toColor4B(ccColor3B color, float opacity = 1.f) {
@@ -173,13 +174,17 @@ bool carbon::Panel::init() {
 
     m_tooltip = Tooltip::create();
     this->addChild(m_tooltip, kTooltipZOrder);
+
+    // Nothing is selected when the editor opens, so the panel starts away.
+    this->setVisible(false);
     return true;
 }
 
 void carbon::Panel::layout(CCSize screen) {
     m_size = CCSize{theme::panelWidth, screen.height};
+    m_screenWidth = screen.width;
     this->setContentSize(m_size);
-    this->setPosition({screen.width - theme::panelWidth, 0.f});
+    this->applySlide();
     m_background->setContentSize(m_size);
     m_border->setContentSize({theme::dividerWidth, m_size.height});
     m_border->setPosition({0.f, 0.f});
@@ -191,7 +196,48 @@ void carbon::Panel::layout(CCSize screen) {
 }
 
 bool carbon::Panel::contains(CCPoint screenPoint) {
-    return this->isVisible() && this->boundingBox().containsPoint(screenPoint);
+    // Sliding away, it no longer takes the mouse.
+    return this->isVisible() && this->isShown() && this->boundingBox().containsPoint(screenPoint);
+}
+
+float carbon::Panel::coveredWidth() {
+    return this->isVisible() ? theme::panelWidth * easeOut(m_slide) : 0.f;
+}
+
+void carbon::Panel::applySlide() {
+    this->setPosition({m_screenWidth - theme::panelWidth * easeOut(m_slide), 0.f});
+}
+
+void carbon::Panel::updateMenuEnabled() {
+    // The canvas belongs to the playtest: the panel only shows. Sliding away, it is only a picture.
+    if (m_menu) m_menu->setEnabled(this->isShown() && !m_summary.playtesting);
+}
+
+void carbon::Panel::setOpen(bool open) {
+    if (m_open == open) return;
+    m_open = open;
+    if (!open) {
+        // What was being typed for the old selection goes, confirming nothing.
+        for (auto const& [field, widget] : m_fields) widget->discard();
+        m_tooltipChip = nullptr;
+        m_tooltip->hide();
+    }
+    if (this->isShown()) this->setVisible(true);
+    this->updateMenuEnabled();
+    this->updateHover();
+}
+
+void carbon::Panel::setAway(bool away) {
+    if (m_away == away) return;
+    m_away = away;
+    if (away) {
+        this->cancelEdit();
+        m_tooltipChip = nullptr;
+        m_tooltip->hide();
+    }
+    if (this->isShown()) this->setVisible(true);
+    this->updateMenuEnabled();
+    this->updateHover();
 }
 
 void carbon::Panel::refresh(float dt) {
@@ -200,21 +246,41 @@ void carbon::Panel::refresh(float dt) {
     if (frontmost && !m_frontmost) m_dirty = true;
     m_frontmost = frontmost;
 
-    if (m_bridge.isPlaytesting() != m_summary.playtesting) m_dirty = true;
+    if (m_open && m_bridge.isPlaytesting() != m_summary.playtesting) m_dirty = true;
 
-    bool newSelection = !m_built || m_bridge.selectionStamp() != m_stamp;
+    bool newSelection = m_bridge.selectionStamp() != m_stamp;
+    // A drag ends if what it changes went away; while it lasts, only its field shows the value.
+    if (m_drag && (newSelection || m_bridge.isPlaytesting())) this->endDrag();
+
     m_pollTimer += dt;
     bool poll = !this->isEditing() && m_pollTimer >= kPollInterval && m_summary.count <= kPollLimit;
-    if (m_dirty || newSelection || poll) {
+    if (!m_drag && (m_dirty || newSelection || poll)) {
         m_pollTimer = 0.f;
         // A new selection starts over: nothing typed for the last one carries over.
         if (newSelection) m_refocus.reset();
         auto summary = summarize(m_bridge);
-        // The panel shows only the summary, so a new selection that looks the same (painting
-        // places and selects one object after another) changes nothing on screen.
-        bool remake = !m_built || m_dirty || summary != m_summary || (newSelection && this->isEditing());
-        if (remake) this->rebuild(!newSelection, std::move(summary));
-        else m_stamp = m_bridge.selectionStamp();
+        if (summary.count == 0) {
+            // Nothing selected: the panel slides away, showing the last selection until it's gone.
+            m_dirty = false;
+            m_stamp = m_bridge.selectionStamp();
+            this->setOpen(false);
+        }
+        else {
+            // The panel shows only the summary, so a new selection that looks the same (painting
+            // places and selects one object after another) changes nothing on screen.
+            bool remake = !m_built || m_dirty || summary != m_summary || (newSelection && this->isEditing());
+            if (remake) this->rebuild(!newSelection, std::move(summary));
+            else m_stamp = m_bridge.selectionStamp();
+            this->setOpen(true);
+        }
+    }
+
+    float target = this->isShown() ? 1.f : 0.f;
+    if (m_slide != target) {
+        float step = dt / theme::panelSlideDuration;
+        m_slide = target > m_slide ? std::min(1.f, m_slide + step) : std::max(0.f, m_slide - step);
+        this->applySlide();
+        if (m_slide == 0.f) this->setVisible(false);
     }
 
     if (m_scroll != m_scrollTarget) {
@@ -249,6 +315,7 @@ void carbon::Panel::rebuild(bool keepFocus, SelectionSummary summary) {
     m_fields.clear();
     m_buttons.clear();
     m_chips.clear();
+    m_checkBoxes.clear();
     m_tooltipChip = nullptr;
     m_tooltip->hide();
 
@@ -267,65 +334,30 @@ void carbon::Panel::rebuild(bool keepFocus, SelectionSummary summary) {
 
     m_cursor = 0.f;
     m_firstSection = true;
-    if (m_summary.count == 0) {
-        this->addLevelSection();
-    }
-    else {
-        // Always in this order (PLAN.md, Phase 6, step 2).
-        this->addObjectSection();
-        this->addGroupsSection();
-        if (m_summary.base.changeable > 0 || m_summary.detail.changeable > 0) this->addColorsSection();
-        this->addLayersSection();
-        this->addAdvancedSection();
-    }
+    m_groupsTop = m_groupsBottom = 0.f;
+    // Always in this order, for a selection: with none the panel is away. Double-clicking an object
+    // opens what it has of its own.
+    this->addGroupsSection();
+    if (m_summary.base.changeable > 0 || m_summary.detail.changeable > 0) this->addColorsSection();
+    this->addLayersSection();
+    this->addFlowControlSection();
+    this->addVisualOptionsSection();
+    this->addGameplayOptionsSection();
     m_contentHeight = -m_cursor + 2 * theme::panelPadding;
-
-    // The canvas belongs to the playtest: the panel only shows.
-    m_menu->setEnabled(!m_summary.playtesting);
+    this->updateMenuEnabled();
 
     m_scroll = std::clamp(m_scroll, 0.f, this->maxScroll());
     m_scrollTarget = std::clamp(m_scrollTarget, 0.f, this->maxScroll());
     this->applyScroll();
 
     if (refocus) {
-        for (auto const& [field, widget] : m_fields) {
-            if (field == *refocus) widget->focus();
-        }
+        if (auto widget = this->findField(*refocus)) widget->startEditing();
     }
-}
-
-void carbon::Panel::addLevelSection() {
-    this->addSection("Level");
-    this->addTextRow("Name", m_summary.levelName.empty() ? "Unnamed" : m_summary.levelName);
-    this->addTextRow("Objects", withThousands(m_summary.levelObjects));
-    this->addHint("Select objects to edit them here.");
-}
-
-void carbon::Panel::addObjectSection() {
-    auto count = m_summary.count;
-    this->addSection("Object", count > 1 ? fmt::format("{} selected", withThousands(static_cast<int>(count))) : "");
-
-    if (m_summary.objectID) {
-        int id = *m_summary.objectID;
-        this->addTextRow(names::displayName(id), fmt::format("ID {}", id), true);
-    }
-    else {
-        this->addTextRow("Different objects", kMixed, true);
-    }
-
-    // Vanilla's Edit Object button opens a trigger's settings, a special object's, or for other
-    // objects the color popup. Edit Special opens the extra settings a few objects have.
-    std::vector<TextButton*> buttons{
-        this->makeButton("Open settings", [this] { this->openPopup(EditorPopup::EditObject); }, m_summary.canEditObject),
-    };
-    if (m_summary.canEditSpecial) {
-        buttons.push_back(this->makeButton("Special settings", [this] { this->openPopup(EditorPopup::EditSpecial); }));
-    }
-    this->addButtonRow(buttons);
 }
 
 void carbon::Panel::addGroupsSection() {
     auto const& groups = m_summary.groups;
+    m_groupsTop = m_cursor;
     this->addSection("Groups", groups.empty() ? "" : std::to_string(groups.size()));
 
     if (groups.empty()) {
@@ -352,7 +384,8 @@ void carbon::Panel::addGroupsSection() {
         m_cursor = top - theme::chipHeight;
     }
 
-    // A group ID field with Add, then Next free, which adds the lowest unused group.
+    // A group ID field with Add, then Next free, which adds the lowest unused group from the
+    // GroupID Offset up.
     float top = m_cursor - theme::panelRowGap - theme::panelButtonGap;
     auto field = this->makeField(Field::AddGroup, std::nullopt, EditorBridge::kMinGroup, EditorBridge::kMaxGroup, kAddFieldWidth, "ID", false);
     field->setPosition({0.f, top - (theme::panelButtonHeight + theme::panelFieldHeight) / 2.f});
@@ -364,10 +397,10 @@ void carbon::Panel::addGroupsSection() {
     add->setPosition({x, top - theme::panelButtonHeight});
     x += add->getContentSize().width + theme::panelButtonGap;
     next->setPosition({x, top - theme::panelButtonHeight});
-    m_cursor = top - theme::panelButtonHeight;
+    m_cursor = top - theme::panelButtonHeight - theme::panelRowGap;
 
-    // Vanilla's own popup, for what the panel doesn't show (group parents, order and channel).
-    this->addButtonRow({this->makeButton("Edit group", [this] { this->openPopup(EditorPopup::EditGroup); })});
+    this->addFieldRow("GroupID offset", Field::GroupIDOffset, m_summary.groupIDOffset, 0, EditorBridge::kMaxGroupIDOffset);
+    m_groupsBottom = m_cursor;
 }
 
 void carbon::Panel::addColorsSection() {
@@ -382,8 +415,9 @@ void carbon::Panel::addColorsSection() {
 
 void carbon::Panel::addLayersSection() {
     this->addSection("Layers");
-    this->addFieldRow("Editor layer", Field::EditorLayer, m_summary.editorLayer, EditorBridge::kMinEditorLayer, EditorBridge::kMaxEditorLayer);
-    this->addFieldRow("Editor layer 2", Field::EditorLayer2, m_summary.editorLayer2, EditorBridge::kMinEditorLayer, EditorBridge::kMaxEditorLayer);
+    auto layerRange = EditorBridge::range(ObjectValue::EditorLayer);
+    this->addFieldRow("Editor layer", Field::EditorLayer, m_summary.editorLayer, layerRange.min, layerRange.max);
+    this->addFieldRow("Editor layer 2", Field::EditorLayer2, m_summary.editorLayer2, layerRange.min, layerRange.max);
 
     // Z layer: what the objects draw on, then one button per layer.
     auto zLayer = m_summary.zLayer;
@@ -400,29 +434,68 @@ void carbon::Panel::addLayersSection() {
         auto button = this->makeButton(kZLayerNames[i].name, [this, value] { this->setZLayer(value); }, changeable);
         button->setWidth(width);
         button->setActive(zLayer == value);
-        button->setPosition({i * (width + kZLayerGap), top - theme::panelButtonHeight});
+        button->setPosition({static_cast<float>(i) * (width + kZLayerGap), top - theme::panelButtonHeight});
     }
     m_cursor = top - theme::panelButtonHeight - theme::panelRowGap;
 
-    this->addFieldRow("Z order", Field::ZOrder, m_summary.zOrder, EditorBridge::kMinZOrder, EditorBridge::kMaxZOrder);
+    auto zRange = EditorBridge::range(ObjectValue::ZOrder);
+    this->addFieldRow("Z order", Field::ZOrder, m_summary.zOrder, zRange.min, zRange.max);
 }
 
-void carbon::Panel::addAdvancedSection() {
-    this->addSection("Advanced");
-    bool any = false;
-    for (std::size_t i = 0; i < kObjectOptionCount; ++i) {
-        auto holders = m_summary.options[i];
-        if (holders == 0) continue;
-        this->addTextRow(optionName(static_cast<ObjectOption>(i)), holders == m_summary.count ? "On" : kMixed);
-        any = true;
-    }
-    if (!any) this->addHint("No options on");
+void carbon::Panel::addFlowControlSection() {
+    this->addSection("Flow Control");
+    auto add = [this](char const* label, Field field, std::optional<int> value) {
+        auto range = fieldRange(field);
+        this->addFieldRow(label, field, value, range.min, range.max);
+    };
+    // Only triggers have a channel (the ones vanilla can order) and a Control ID.
+    if (m_summary.orderable > 0) add("Channel", Field::Channel, m_summary.channel);
+    add("Enter channel", Field::EnterChannel, m_summary.enterChannel);
+    add("Material", Field::Material, m_summary.material);
+    if (m_summary.triggers > 0) add("Control ID", Field::ControlID, m_summary.controlID);
 
-    // The Extra and Extra 2 buttons of vanilla's Edit Group popup.
-    this->addButtonRow({
-        this->makeButton("Extra", [this] { this->openPopup(EditorPopup::Options); }),
-        this->makeButton("Extra 2", [this] { this->openPopup(EditorPopup::Options2); }),
+    // The Extra popup's options used most, as tick boxes.
+    this->addCheckBoxes({
+        {ObjectFlag::DontFade, "Don't Fade"},
+        {ObjectFlag::DontEnter, "Don't Enter"},
+        {ObjectFlag::NoTouch, "No Touch"},
+        {ObjectFlag::Hide, "Hide"},
     });
+}
+
+void carbon::Panel::addVisualOptionsSection() {
+    this->addSection("Visual Options");
+    this->addCheckBoxes({
+        {ObjectFlag::NoEffects, "No Effects"},
+        {ObjectFlag::HighDetail, "High Detail"},
+        {ObjectFlag::NoGlow, "No Glow"},
+        {ObjectFlag::NoParticles, "No Particles"},
+        {ObjectFlag::NoAudioScale, "No Audio Scale"},
+        {ObjectFlag::ScaleStick, "Scale Stick"},
+    });
+}
+
+void carbon::Panel::addGameplayOptionsSection() {
+    this->addSection("Gameplay Options");
+    std::vector<std::pair<ObjectFlag, char const*>> flags{
+        {ObjectFlag::GroupParent, "Group Parent"},
+        {ObjectFlag::AreaParent, "Area Parent"},
+        {ObjectFlag::DontBoostX, "Don't Boost X"},
+        {ObjectFlag::DontBoostY, "Don't Boost Y"},
+        {ObjectFlag::Passable, "Passable"},
+        {ObjectFlag::NonStickX, "Non-Stick X"},
+        {ObjectFlag::NonStickY, "Non-Stick Y"},
+        {ObjectFlag::ExtraSticky, "Extra Sticky"},
+        {ObjectFlag::IceBlock, "Ice Block"},
+        {ObjectFlag::GripSlope, "Grip Slope"},
+        {ObjectFlag::ExtendedCollision, "Extended Collision"},
+    };
+    // Only triggers have these two.
+    if (m_summary.triggers > 0) {
+        flags.push_back({ObjectFlag::SinglePTouch, "Single PTouch"});
+        flags.push_back({ObjectFlag::CenterEffect, "Center Effect"});
+    }
+    this->addCheckBoxes(flags);
 }
 
 void carbon::Panel::addSection(std::string const& title, std::string const& note) {
@@ -499,11 +572,50 @@ carbon::NumberField* carbon::Panel::addFieldRow(std::string const& label, Field 
     auto text = this->makeLabel(label, theme::bodyText, theme::textPrimary);
     text->setAnchorPoint({0.f, 0.5f});
     text->setPosition({0.f, middle});
+    fitText(text, label, kContentWidth - theme::panelFieldWidth - kLabelGap);
 
     auto widget = this->makeField(field, value, min, max, theme::panelFieldWidth, kMixed, true);
     widget->setPosition({kContentWidth - theme::panelFieldWidth, middle - theme::panelFieldHeight / 2.f});
     m_cursor -= theme::panelRowHeight + theme::panelRowGap / 2.f;
     return widget;
+}
+
+void carbon::Panel::addCheckBoxes(std::vector<std::pair<ObjectFlag, char const*>> const& flags) {
+    // Two to a row; one whose label doesn't fit half the row takes a row of its own.
+    float column = kContentWidth / 2.f;
+    bool rowOpen = false;  // a box sits in the left half of the current row
+    for (auto const& [flag, text] : flags) {
+        auto box = CheckBox::create(text, [this, flag] { this->toggleFlag(flag); });
+        auto holders = m_summary.flags[static_cast<std::size_t>(flag)];
+        auto applicable = this->flagHolders(flag);
+        box->setState(
+            holders == 0 ? CheckBox::State::Off
+                : holders == applicable ? CheckBox::State::On
+                : CheckBox::State::Mixed
+        );
+        box->setEnabled(!m_summary.playtesting);
+        bool wide = box->getContentSize().width > column - theme::checkBoxGap;
+        if (rowOpen && !wide) {
+            box->setPosition({column, m_cursor - theme::panelRowHeight});
+            m_cursor -= theme::panelRowHeight;
+            rowOpen = false;
+        }
+        else {
+            if (rowOpen) m_cursor -= theme::panelRowHeight;
+            box->setPosition({0.f, m_cursor - theme::panelRowHeight});
+            if (wide) m_cursor -= theme::panelRowHeight;
+            rowOpen = !wide;
+        }
+        m_menu->addChild(box);
+        m_checkBoxes.push_back(box);
+    }
+    if (rowOpen) m_cursor -= theme::panelRowHeight;
+}
+
+std::size_t carbon::Panel::flagHolders(ObjectFlag flag) const {
+    // How many selected objects can have the option.
+    bool triggerOnly = flag == ObjectFlag::SinglePTouch || flag == ObjectFlag::CenterEffect;
+    return triggerOnly ? m_summary.triggers : m_summary.count;
 }
 
 Label* carbon::Panel::makeLabel(std::string const& text, float size, ccColor3B color, bool semibold) {
@@ -539,6 +651,13 @@ carbon::NumberField* carbon::Panel::makeField(Field field, std::optional<int> va
     return widget;
 }
 
+carbon::NumberField* carbon::Panel::findField(Field field) const {
+    for (auto const& [kind, widget] : m_fields) {
+        if (kind == field) return widget;
+    }
+    return nullptr;
+}
+
 bool carbon::Panel::selectionUnchanged() {
     // An edit applies to the selection the panel shows, and never during a playtest.
     if (m_bridge.selectionStamp() == m_stamp && !m_bridge.isPlaytesting()) return true;
@@ -548,16 +667,16 @@ bool carbon::Panel::selectionUnchanged() {
 
 void carbon::Panel::onFieldConfirmed(Field field, int value) {
     if (!this->selectionUnchanged()) return;
-    auto objects = m_bridge.selection();
-    switch (field) {
-        case Field::AddGroup:
-            m_bridge.addGroup(objects, value);
-            // Enter in the ID field adds the group and keeps typing there, for the next one.
-            m_refocus = Field::AddGroup;
-            break;
-        case Field::EditorLayer: m_bridge.setEditorLayer(objects, value); break;
-        case Field::EditorLayer2: m_bridge.setEditorLayer2(objects, value); break;
-        case Field::ZOrder: m_bridge.setZOrder(objects, value); break;
+    if (auto objectField = objectValue(field)) {
+        m_bridge.setValue(m_bridge.selection(), *objectField, value);
+    }
+    else if (field == Field::GroupIDOffset) {
+        m_bridge.setGroupIDOffset(value);
+    }
+    else {
+        m_bridge.addGroup(m_bridge.selection(), value);
+        // Enter in the ID field adds the group and keeps typing there, for the next one.
+        m_refocus = Field::AddGroup;
     }
     m_dirty = true;
 }
@@ -573,9 +692,30 @@ void carbon::Panel::addNextFreeGroup() {
     this->addGroup(m_bridge.nextFreeGroup());
 }
 
+void carbon::Panel::copyGroups() {
+    auto& copied = copiedGroups();
+    copied.clear();
+    for (auto const& group : m_summary.groups) copied.push_back(group.id);
+}
+
+void carbon::Panel::pasteGroups() {
+    if (!this->selectionUnchanged()) return;
+    // The copied groups join the ones the objects have (up to vanilla's ten), as one undo step.
+    m_bridge.addGroups(m_bridge.selection(), copiedGroups());
+    m_dirty = true;
+}
+
 void carbon::Panel::setZLayer(int zLayer) {
     if (!this->selectionUnchanged()) return;
     m_bridge.setZLayer(m_bridge.selection(), zLayer);
+    m_dirty = true;
+}
+
+void carbon::Panel::toggleFlag(ObjectFlag flag) {
+    if (!this->selectionUnchanged()) return;
+    // Every selected object gets it on, unless they all have it on already.
+    bool on = m_summary.flags[static_cast<std::size_t>(flag)] < this->flagHolders(flag);
+    m_bridge.setFlag(m_bridge.selection(), flag, on);
     m_dirty = true;
 }
 
@@ -585,12 +725,94 @@ void carbon::Panel::openPopup(EditorPopup popup) {
 }
 
 void carbon::Panel::onChipClicked(GroupChip* chip) {
-    // Only the cross removes the group.
-    if (!m_hasHoverPoint) return;
-    if (!chip->crossRect().containsPoint(chip->convertToNodeSpace(m_hoverPoint))) return;
-    if (!this->selectionUnchanged()) return;
-    m_bridge.removeGroup(m_bridge.selection(), chip->group());
+    if (!m_hasHoverPoint || !this->selectionUnchanged()) return;
+    bool onCross = chip->crossRect().containsPoint(chip->convertToNodeSpace(m_hoverPoint));
+    if (onCross) {
+        m_bridge.removeGroup(m_bridge.selection(), chip->group());
+    }
+    else if (m_summary.count == 1) {
+        // Vanilla's Add Group Parent works on one object only.
+        m_bridge.toggleGroupParent(m_bridge.selection().front(), chip->group());
+    }
+    else {
+        return;
+    }
     m_dirty = true;
+}
+
+std::optional<carbon::Panel::Field> carbon::Panel::fieldAt(CCPoint screenPoint) {
+    if (!this->contains(screenPoint)) return std::nullopt;
+    for (auto const& [field, widget] : m_fields) {
+        if (screenRect(widget).containsPoint(screenPoint)) return field;
+    }
+    return std::nullopt;
+}
+
+void carbon::Panel::editField(Field field) {
+    auto widget = this->findField(field);
+    if (!widget || !this->selectionUnchanged()) return;
+    widget->startEditing();
+}
+
+bool carbon::Panel::beginDrag(Field field) {
+    auto widget = this->findField(field);
+    if (field == Field::AddGroup || !widget || !widget->isEnabled() || !this->selectionUnchanged()) return false;
+    // A field being typed in stops first, keeping what was typed.
+    this->confirmEdit();
+    if (auto value = objectValue(field)) m_bridge.beginDrag(m_bridge.selection());
+    m_drag = Drag{field, widget->value(), 0};
+    this->setTooltipChip(nullptr);
+    return true;
+}
+
+void carbon::Panel::dragTo(float distance, bool fast) {
+    if (!m_drag) return;
+    int steps = static_cast<int>(std::trunc(distance / theme::scrubPointsPerStep));
+    int offset = steps * (fast ? kFastDragStep : 1);
+    if (offset == m_drag->offset) return;
+    m_drag->offset = offset;
+
+    auto widget = this->findField(m_drag->field);
+    auto range = fieldRange(m_drag->field);
+    if (m_drag->field == Field::GroupIDOffset) {
+        int value = std::clamp(m_drag->start.value_or(0) + offset, range.min, range.max);
+        m_bridge.setGroupIDOffset(value);
+        if (widget) widget->showText(std::to_string(value));
+        return;
+    }
+
+    m_bridge.dragValue(*objectValue(m_drag->field), offset);
+    if (!widget) return;
+    // Objects that shared a value show the new one; objects that differed show how far each moved.
+    if (m_drag->start) widget->showText(std::to_string(std::clamp(*m_drag->start + offset, range.min, range.max)));
+    else widget->showText(offset > 0 ? fmt::format("+{}", offset) : std::to_string(offset));
+}
+
+void carbon::Panel::endDrag() {
+    if (!m_drag) return;
+    if (objectValue(m_drag->field)) m_bridge.endDrag();
+    m_drag.reset();
+    m_dirty = true;
+}
+
+std::vector<carbon::ContextMenu::Item> carbon::Panel::menuItemsAt(CCPoint screenPoint) {
+    if (!m_content || m_summary.count == 0 || m_summary.playtesting || !this->contains(screenPoint)) return {};
+    // The Groups section's menu.
+    auto local = m_content->convertToNodeSpace(screenPoint);
+    if (local.y > m_groupsTop || local.y < m_groupsBottom) return {};
+
+    std::vector<ContextMenu::Item> items;
+    items.push_back({
+        "Copy Groups", "",
+        [this] { return !m_summary.groups.empty(); },
+        [this] { this->copyGroups(); },
+    });
+    items.push_back({
+        "Paste Groups", "",
+        [] { return !copiedGroups().empty(); },
+        [this] { this->pasteGroups(); },
+    });
+    return items;
 }
 
 bool carbon::Panel::isEditing() const {
@@ -668,6 +890,12 @@ void carbon::Panel::updateHover() {
     for (auto button : m_buttons) {
         button->setHovered(inside && button->boundingBox().containsPoint(local));
     }
+    for (auto box : m_checkBoxes) {
+        box->setHovered(inside && box->boundingBox().containsPoint(local));
+    }
+    for (auto const& [field, widget] : m_fields) {
+        widget->setHovered(inside && screenRect(widget).containsPoint(m_hoverPoint));
+    }
 
     GroupChip* hovered = nullptr;
     for (auto chip : m_chips) {
@@ -676,7 +904,7 @@ void carbon::Panel::updateHover() {
         chip->setHover(over, overCross);
         if (over) hovered = chip;
     }
-    if (hovered != m_tooltipChip) this->setTooltipChip(hovered);
+    if (hovered != m_tooltipChip && !m_drag) this->setTooltipChip(hovered);
 }
 
 void carbon::Panel::setTooltipChip(GroupChip* chip) {
@@ -702,11 +930,20 @@ void carbon::Panel::showTooltip() {
     if (entry->holders < m_summary.count) {
         details.push_back(fmt::format("{} of the {} selected objects are in it", entry->holders, m_summary.count));
     }
-    if (entry->parents > 0) {
-        details.push_back(m_summary.count == 1 ? std::string("This object is its parent")
-            : fmt::format("{} of them {} its parent", entry->parents, entry->parents == 1 ? "is" : "are"));
+    if (m_summary.count == 1 && entry->parents > 0) {
+        details.push_back("This object is its parent");
+        details.push_back("Click to take that away");
     }
-    details.push_back("Click the cross to remove it");
+    else if (m_summary.count == 1) {
+        details.push_back("Click to make this object its parent");
+    }
+    else {
+        if (entry->parents > 0) {
+            details.push_back(fmt::format("{} of them {} its parent", entry->parents, entry->parents == 1 ? "is" : "are"));
+        }
+        details.push_back("Select one object to make it the parent");
+    }
+    details.push_back("Click the cross to remove the group");
 
     m_tooltip->setText(fmt::format("Group {}", group), details);
     m_tooltip->showAt(screenRect(m_tooltipChip));

@@ -6,9 +6,10 @@
 namespace carbon {
     class Panel;
 
-    // One group in the panel's Groups section: its ID and a cross that removes it. The whole chip
-    // is a menu item, so the panel's CCMenu handles its clicks; the panel decides from the hover
-    // point InputRouter gave it whether a click landed on the cross.
+    // One group in the panel's Groups section: its ID and a cross that removes it. Clicking the
+    // rest of the chip makes the object the group's parent, drawn in the accent. The whole chip is
+    // a menu item, so the panel's CCMenu handles its clicks; the panel decides from the hover point
+    // InputRouter gave it whether a click landed on the cross.
     class GroupChip : public cocos2d::CCMenuItem {
     public:
         // partial: only some selected objects are in the group. parent: a selected object is the
