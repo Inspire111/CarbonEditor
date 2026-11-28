@@ -82,6 +82,13 @@
 			"default": "Four",
 			"category": "editor"
 		},
+		"toggle-layer-lock": {
+			"type": "keybind",
+			"name": "Toggle layer lock",
+			"description": "Locks the editor layer that shows, or unlocks it, like the lock button on the top bar. Objects on a locked layer can't be selected or changed. It does nothing while all layers show.",
+			"default": "F4",
+			"category": "editor"
+		},
 		"previous-layer": {
 			"type": "keybind",
 			"name": "Previous layer",

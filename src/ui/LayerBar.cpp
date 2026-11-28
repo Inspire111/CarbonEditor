@@ -4,8 +4,7 @@
 #include "core/Theme.hpp"
 #include "ui/Icons.hpp"
 #include "ui/widgets/IconButton.hpp"
-
-#include <Geode/ui/Label.hpp>
+#include "ui/widgets/NumberField.hpp"
 
 using namespace geode::prelude;
 
@@ -64,18 +63,21 @@ bool carbon::LayerBar::init() {
     m_lock = make(Icon::Unlock, [&bridge] { bridge.press(VanillaButton::LockLayer); });
     m_all = make(Icon::Layers, [&bridge] { bridge.press(VanillaButton::AllLayers); });
 
-    m_label = Label::create("", theme::fontRegular);
-    m_label->setScale(theme::bodyText / theme::fontEm);
-    m_label->setColor(theme::textPrimary);
-    m_label->setAnchorPoint({0.5f, 0.5f});
-    this->addChild(m_label);
+    // The layer typed goes on Enter, or on a click elsewhere.
+    NumberField::Options options;
+    options.width = theme::layerBarLabelWidth - 2 * theme::layerBarPadding;
+    options.min = 0;
+    options.max = 9999;
+    options.placeholder = "All";
+    m_field = NumberField::create(std::move(options), [&bridge](int layer) { bridge.goToLayer(layer); });
+    this->addChild(m_field);
 
     // Left to right: previous, label, next, lock, all layers.
     float y = theme::layerBarHeight / 2.f;
     float x = theme::layerBarPadding + theme::layerBarButton / 2.f;
     m_prev->setPosition({x, y});
     x += theme::layerBarButton / 2.f + theme::layerBarLabelWidth / 2.f;
-    m_label->setPosition({x, y});
+    m_field->setPosition({x - m_field->getContentSize().width / 2.f, y - theme::panelFieldHeight / 2.f});
     x += theme::layerBarLabelWidth / 2.f + theme::layerBarButton / 2.f;
     m_next->setPosition({x, y});
     x += theme::layerBarButton;
@@ -91,12 +93,42 @@ float carbon::LayerBar::width() {
     return kWidth;
 }
 
+bool carbon::LayerBar::fieldContains(CCPoint screenPoint) {
+    auto size = m_field->getContentSize();
+    auto origin = m_field->convertToWorldSpace({0.f, 0.f});
+    return this->isVisible() && CCRect{origin.x, origin.y, size.width, size.height}.containsPoint(screenPoint);
+}
+
+void carbon::LayerBar::setFieldHovered(bool hovered) {
+    m_field->setHovered(hovered);
+}
+
+void carbon::LayerBar::editLayer() {
+    if (!m_bridge.isPlaytesting()) m_field->startEditing();
+}
+
+bool carbon::LayerBar::isEditing() const {
+    return m_field->isEditing();
+}
+
+void carbon::LayerBar::confirmEdit() {
+    m_field->confirm();
+}
+
+void carbon::LayerBar::cancelEdit() {
+    m_field->cancel();
+}
+
+void carbon::LayerBar::stepEdit(int delta) {
+    m_field->step(delta);
+}
+
 void carbon::LayerBar::refresh() {
-    auto text = m_bridge.currentLayerLabel();
-    if (text != m_labelText) {
-        m_labelText = text;
-        m_label->setString(text.c_str());
-    }
+    // All layers show the placeholder. While typing the field keeps what is typed.
+    int layer = m_bridge.currentLayer();
+    auto shown = layer >= 0 ? std::optional<int>(layer) : std::nullopt;
+    if (m_field->value() != shown) m_field->setValue(shown);
+    m_field->setEnabled(!m_bridge.isPlaytesting());
 
     m_prev->setEnabled(m_bridge.isEnabled(VanillaButton::PrevLayer));
     m_next->setEnabled(m_bridge.isEnabled(VanillaButton::NextLayer));

@@ -54,6 +54,7 @@ namespace carbon {
         bool onLayerKey(bool next);
         // Keys 1 to 4: the canvas controls.
         bool onToggleControl(EditorControl control);
+        bool onToggleLayerLock();
         // A press on the move control's handle drags the selection along it.
         void beginMoveDrag(MoveControl::Handle handle);
         void moveDragTo(cocos2d::CCPoint screenPoint);

@@ -222,6 +222,9 @@ namespace {
         return pixelScale != 0.f ? scale / pixelScale : scale;
     }
 
+    // The highest editor layer the panel and the layer field accept.
+    constexpr int kMaxEditorLayer = 9999;
+
     // The sender tag EditorUI::activateScaleControl takes for the uniform scale control.
     constexpr int kUniformScaleTag = 45;
 
@@ -703,6 +706,18 @@ bool carbon::EditorBridge::areLinkControlsOn() const {
 std::string carbon::EditorBridge::currentLayerLabel() const {
     auto label = m_ui->m_currentLayerLabel;
     return label ? label->getString() : "";
+}
+
+int carbon::EditorBridge::currentLayer() const {
+    return m_ui->m_editorLayer->m_currentLayer;
+}
+
+void carbon::EditorBridge::goToLayer(int layer) {
+    if (this->isPlaytesting()) return;
+    // What onGroupUp and onGoToBaseLayer do (read from the 2.2091 binary): set the layer, then
+    // refresh the layer label, which also refreshes what the layer shows.
+    m_ui->m_editorLayer->m_currentLayer = static_cast<short>(std::clamp(layer, 0, kMaxEditorLayer));
+    m_ui->updateGroupIDLabel();
 }
 
 bool carbon::EditorBridge::isCurrentLayerLocked() const {

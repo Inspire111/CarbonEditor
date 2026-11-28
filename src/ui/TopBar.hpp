@@ -27,6 +27,8 @@ namespace carbon {
         void hover(cocos2d::CCPoint screenPoint);
         void clearHover();
         bool contains(cocos2d::CCPoint screenPoint);
+        // The layer controls, whose layer field InputRouter feeds presses and keys.
+        LayerBar* layers() const { return m_layers; }
 
     private:
         enum Dropdown { Tools = 1, View = 2 };  // the context menu's owners

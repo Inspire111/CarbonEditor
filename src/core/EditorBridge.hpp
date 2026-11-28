@@ -124,6 +124,10 @@ namespace carbon {
         bool isMusicPlaying() const;
         bool areLinkControlsOn() const;  // vanilla's link quick toggle
         std::string currentLayerLabel() const;
+        // The editor layer shown, or -1 for all of them.
+        int currentLayer() const;
+        // Shows one editor layer (0 to 9999), as vanilla's next and previous layer buttons do.
+        void goToLayer(int layer);
         bool isCurrentLayerLocked() const;
 
         // Vanilla's hidden buttons. Carbon's own buttons press these, so vanilla's handlers and

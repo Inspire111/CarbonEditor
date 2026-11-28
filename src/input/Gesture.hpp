@@ -16,6 +16,7 @@ namespace carbon {
         SliderDrag,     // pressing or dragging one of the panel's color sliders
         SwatchPress,    // pressing a Common Colors box: released on it, it sets that color
         MoveDrag,       // dragging a handle of the move control: the selection moves with it
+        LayerFieldPress,  // pressing the top bar's layer number: released, typing starts in it
         ArmedDoubleClick,  // the second press of a double-click on an object while one is armed
     };
 }

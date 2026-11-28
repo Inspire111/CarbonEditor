@@ -248,12 +248,14 @@ void carbon::TopBar::hover(CCPoint screenPoint) {
     for (auto button : {m_tools, m_view}) {
         button->setHovered(inside && button->boundingBox().containsPoint(local));
     }
+    m_layers->setFieldHovered(inside && m_layers->fieldContains(screenPoint));
 }
 
 void carbon::TopBar::clearHover() {
     for (auto button : m_controls) button->setHovered(false);
     m_tools->setHovered(false);
     m_view->setHovered(false);
+    m_layers->setFieldHovered(false);
 }
 
 bool carbon::TopBar::contains(CCPoint screenPoint) {

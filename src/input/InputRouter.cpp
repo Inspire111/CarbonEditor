@@ -5,6 +5,7 @@
 #include "input/HitTest.hpp"
 #include "ui/ContextMenu.hpp"
 #include "ui/LassoOverlay.hpp"
+#include "ui/LayerBar.hpp"
 #include "ui/TopBar.hpp"
 #include "ui/drawer/Drawer.hpp"
 #include "ui/panel/Panel.hpp"
@@ -123,6 +124,9 @@ carbon::InputRouter::InputRouter(
     this->bindKeybind("toggle-scale", false, [this](Keybind const&) {
         return this->onToggleControl(EditorControl::Scale);
     });
+    this->bindKeybind("toggle-layer-lock", false, [this](Keybind const&) {
+        return this->onToggleLayerLock();
+    });
     this->bindKeybind("previous-layer", true, [this](Keybind const&) {
         return this->onLayerKey(false);
     });
@@ -169,6 +173,12 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
             this->resetLeft();
             auto mouse = geode::cocos::getMousePos();
             bool playtesting = m_bridge.isPlaytesting();
+            // The layer number starts typing on release, like a panel number that wasn't dragged.
+            if (!playtesting && m_topBar->layers()->fieldContains(mouse)) {
+                m_gesture = Gesture::LayerFieldPress;
+                ret = TouchAction::Swallow;
+                return ListenerResult::Stop;
+            }
             auto swatch = playtesting ? std::nullopt : m_panel->commonColorAt(mouse);
             auto slider = playtesting || swatch ? std::nullopt : m_panel->sliderAt(mouse);
             auto field = playtesting || swatch || slider ? std::nullopt : m_panel->fieldAt(mouse);
@@ -344,6 +354,9 @@ bool carbon::InputRouter::onTouchMoved(Touch* touch) {
             this->moveDragTo(geode::cocos::getMousePos());
             return ListenerResult::Stop;
 
+        case Gesture::LayerFieldPress:
+            return ListenerResult::Stop;
+
         case Gesture::SwatchPress: {
             // The box looks pressed only while the mouse is still on it.
             bool over = m_panel->commonColorAt(geode::cocos::getMousePos()) == m_swatch;
@@ -418,6 +431,11 @@ bool carbon::InputRouter::onTouchEnded(Touch* touch) {
         case Gesture::SliderDrag:
             m_gesture = Gesture::None;
             m_panel->endDrag();
+            return ListenerResult::Stop;
+
+        case Gesture::LayerFieldPress:
+            m_gesture = Gesture::None;
+            if (m_topBar->layers()->fieldContains(geode::cocos::getMousePos())) m_topBar->layers()->editLayer();
             return ListenerResult::Stop;
 
         case Gesture::MoveDrag:
@@ -552,7 +570,27 @@ bool carbon::InputRouter::onFieldKey(KeyboardInputData& data) {
     }
 
     bool handled = false;
-    if (m_panel->isEditing()) {
+    auto layers = m_topBar->layers();
+    if (layers->isEditing()) {
+        // The layer number takes Enter, Up and Down as the panel's numbers do.
+        int step = (data.modifiers & KeyboardModifier::Shift) ? kFieldShiftStep : kFieldStep;
+        switch (data.key) {
+            case KEY_Enter:
+                if (data.action == Action::Press) layers->confirmEdit();
+                handled = true;
+                break;
+            case KEY_Up:
+                layers->stepEdit(step);
+                handled = true;
+                break;
+            case KEY_Down:
+                layers->stepEdit(-step);
+                handled = true;
+                break;
+            default: break;
+        }
+    }
+    else if (m_panel->isEditing()) {
         // GD hands Enter to the editor even while a text field is typing, so it is taken here:
         // it confirms what was typed. Up and Down change the value; Left and Right move the caret.
         int step = (data.modifiers & KeyboardModifier::Shift) ? kFieldShiftStep : kFieldStep;
@@ -626,6 +664,10 @@ bool carbon::InputRouter::onClose() {
         m_panel->cancelEdit();
         return true;
     }
+    if (m_topBar->layers()->isEditing()) {
+        m_topBar->layers()->cancelEdit();
+        return true;
+    }
     if (!m_drawer->isSearchFocused() && !this->editorHasKeyboard()) return false;
     if (m_bridge.isPlaytesting()) return false;
     if (m_drawer->isOpen()) {
@@ -642,6 +684,13 @@ bool carbon::InputRouter::onClose() {
 bool carbon::InputRouter::onSaveAndPlay() {
     if (!this->editorHasKeyboard() || m_bridge.isPlaytesting()) return false;
     m_bridge.saveAndPlay();
+    return true;
+}
+
+bool carbon::InputRouter::onToggleLayerLock() {
+    // The layer bar's lock button, which vanilla disables while every layer shows.
+    if (!this->editorHasKeyboard() || m_bridge.isPlaytesting()) return false;
+    m_bridge.press(EditorBridge::VanillaButton::LockLayer);
     return true;
 }
 
