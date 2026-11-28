@@ -82,7 +82,12 @@ bool carbon::Shell::init() {
     m_rail->setID("left-rail"_spr);
     this->addChild(m_rail, kRailZOrder);
 
-    m_topBar = TopBar::create(m_bridge, m_editor);
+    // The top bar's Tools and View menus open in the context menu, so that comes first.
+    m_contextMenu = ContextMenu::create(m_bridge);
+    m_contextMenu->setID("context-menu"_spr);
+    this->addChild(m_contextMenu, kContextMenuZOrder);
+
+    m_topBar = TopBar::create(m_bridge, m_editor, m_contextMenu);
     m_topBar->setID("top-bar"_spr);
     this->addChild(m_topBar, kTopBarZOrder);
 
@@ -93,10 +98,6 @@ bool carbon::Shell::init() {
     m_drawer = Drawer::create(m_bridge, m_editor);
     m_drawer->setID("drawer"_spr);
     this->addChild(m_drawer, kDrawerZOrder);
-
-    m_contextMenu = ContextMenu::create(m_bridge);
-    m_contextMenu->setID("context-menu"_spr);
-    this->addChild(m_contextMenu, kContextMenuZOrder);
 
     // Vanilla's UI is hidden from the first frame on, once every mod's EditorUI::init hook has run.
     this->layout(CCDirector::get()->getWinSize());

@@ -146,6 +146,9 @@ void carbon::drawIcon(CCDrawNode* node, Icon icon, CCPoint center, float size, c
         case Icon::ChevronDown:
             pen.polyline({{-0.6f, 0.25f}, {0.f, -0.3f}, {0.6f, 0.25f}}, 1.2f);
             break;
+        case Icon::Check:
+            pen.polyline({{-0.65f, 0.f}, {-0.2f, -0.45f}, {0.65f, 0.45f}}, 1.2f);
+            break;
         case Icon::Search:
             // A magnifier: a ring with a handle to the bottom right.
             pen.ring(-0.15f, 0.15f, 0.5f);

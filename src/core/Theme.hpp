@@ -81,6 +81,8 @@ namespace carbon::theme {
     constexpr float menuShortcutGap = 10.f;  // least space between a label and its keybind
     constexpr float menuDividerSpace = 3.f;  // height of the gap that holds a divider
     constexpr float menuMinWidth = 60.f;
+    constexpr float menuTickWidth = 7.f;     // the column a menu with ticks keeps for them
+    constexpr float menuTickSize = 4.5f;
 
     // Item drawer, along the bottom of the screen.
     constexpr float drawerHeight = 87.f;

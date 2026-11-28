@@ -501,12 +501,15 @@ Changed after the third in-game test (requested on 27 Nov 2026; passed in game o
   - It shows under the "Not compatible" message too, so objects on other channels can be put on a unified color.
 - **Toggle warp controls**, a new keybind setting (key 2 by default): it shows vanilla's warp control (its transform control) for the selection, or hides it, through `EditorUI::activateTransformControl`, which toggles it the way vanilla's Warp button does (read from the 2.2091 binary). The key is the editor's whenever it has the keyboard, so GD's own action on it doesn't run there.
 
-**Move control and top bar** (requested on 28 Nov 2026; waits for its in-game test):
+**Move control and top bar** (requested on 28 Nov 2026; passed in game on 28 Nov 2026, with the fixes, the Tools and View menus and the rename below):
 
 - **Four canvas controls, one at a time:** Transform (Carbon's move control, key 1), Warp (2), Rotate (3) and Scale (4), each a keybind setting and a top bar button that lights up while its control shows. Each opens on the selection and closes when pressed again, or when nothing is selected (as vanilla's do). Opening one closes the others; one of vanilla's opening some other way (its own keybinds) closes the move control. `CarbonEditor::toggleControl` switches them.
   - Vanilla's: `activateTransformControl` toggles the warp control itself. `activateRotationControl` and `activateScaleControl` only show theirs (each closes the warp control), so Carbon hides them with `deactivateRotationControl` and `deactivateScaleControl`, and closes rotate before showing scale and the other way round. The rotate control follows the selection the way vanilla's moves make it (`moveObjectCall`): Carbon sets `m_canActivateControls` and calls `activateRotationControl` again after selection changes and transforms.
 - **The move control** (`MoveControl`): a red arrow along the level's X axis, a green one along Y and a square where they meet, at the selection's center (the Transform section's X and Y), turned with the camera. Dragging an arrow moves the selection along its axis; dragging the square moves it anywhere; with Shift held, by whole grid cells. A hovered or dragged handle shows in the accent. It draws on the canvas under Carbon's UI and takes presses before vanilla's controls, also while an object is armed. Each drag is one vanilla Transform undo step (`beginTransformDrag`, `dragMove`, `endTransformDrag`), and an undo pressed during it ends it first.
 - **The top bar** runs across the whole top of the screen, 20 points high, with the rail below it (the first build had it right of a full-height rail). Left: pause and settings, which left the rail. Right: the four control buttons, then the editor layer controls (previous, layer, next, lock, all layers), which moved there from the canvas's top right corner. The settings panel now starts below it, the canvas below it too, and the canvas context menu never covers it. It hides with the rest of Carbon's UI.
+- **Tools and View menus** (requested on 28 Nov 2026, brought forward from After the MVP), right after pause and settings on the top bar. Each opens as a dropdown below its button (in the context menu), and clicking its button again closes it.
+  - **Tools** holds the commands of vanilla's Editor Commands window (its toolbox), grouped: Regroup, Build Helper, Create Loop, Create Gradient, Create Extras; Align X and Y, Distribute X and Y; Select All, Select All Left, Select All Right; New Group X and Y; Copy + Color, Paste + Color; Unlock Layers, Reset Unused, Uncheck Portals. Each runs what `EditorCommandsPopup::onCommand` runs for it (read from the 2.2091 binary): `dynamicGroupUpdate` (true for Regroup, false for Build Helper), `createLoop`, `createGradientFromSelection`, `createRockBases`, `alignObjectsOnAxis`, `alignObjects`, `selectAll`, `selectAllWithDirection`, `assignNewGroups`, `doCopyObjects(true)`, `doPasteObjects(true)`, clearing `m_lockedLayers`, `resetUnusedColorChannels` and `uncheckPortals`. The ones that work on a selection are greyed out without one, and Paste + Color without anything copied.
+  - **View** lists the options of vanilla's View tab as ticks, named as vanilla's own "On" and "Off" notes name them. A click toggles one through `EditorUI::toggleViewOption` with the tag vanilla's button passes (`setupViewMenu`), and the menu stays open; `getViewButtonState` gives the ticks. Object Info is left out, since Carbon hides that label.
 - **Overlap fixed after the second test:** the panel's contents scroll up past its top, and drew over the top bar. The top bar now draws above the panel, the panel's menu takes only presses inside the panel (`PanelMenu`), so a button scrolled under the top bar can't be clicked there, and tooltips stay below the top bar.
 - **Crash fixed after the first test:** `EditorUI::activateScaleControl` reads the scale mode from its sender's tag (45 for the uniform scale, 46 for X and Y apart, as vanilla's ShowScale and ShowScaleXY keybinds pass it, read from the 2.2091 binary), so the Scale control crashed when Carbon passed no sender. Carbon now passes a plain node tagged 45, as that keybind does. The warp and rotate handlers never read their sender.
 - `geode.node-ids` 1.24.0 is now the tested version (`mod.json` and `src/main.cpp`).
@@ -652,14 +655,15 @@ The biggest risk is building on three beta dependencies that change almost daily
 
 ## Open questions
 
-Eight questions were answered on 26 Nov 2026 and are now part of the plan; two remain, and neither blocks Phase 2.
+Eight questions were answered on 26 Nov 2026 and one on 28 Nov 2026; they are now part of the plan. One remains, and it blocks nothing.
 
 ### Still open
 
-- **Developer name and mod ID.** No longer blocking: with no public release, `yourname.carbon-editor` can stay. Geode keeps each mod's settings and saved data under its ID, so changing the ID later resets Carbon's favorites and settings.
 - **Bundling object names.** Ask Alphalaneous whether `objects.csv` may ship inside Carbon so search works offline on first launch. Until then Carbon downloads it at runtime. This only matters if the file would go into the public repo or a build shared with others.
 
 ### Answered
+
+- **Developer name and mod ID** (28 Nov 2026): the developer is Inspire and the mod ID `inspire.carbon-editor`, replacing the placeholder `yourname.carbon-editor`. Geode keeps each mod's settings and saved data under its ID, so Carbon's saved data was copied from the old ID's folder to the new one, and the old `.geode` was taken out of GD's mods folder so both don't load. Changing the ID again would reset them.
 
 | Question | Answer | Where the plan changed |
 |---|---|---|

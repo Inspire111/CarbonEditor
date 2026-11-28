@@ -1289,6 +1289,62 @@ void carbon::EditorBridge::dragMove(CCPoint offset) {
     this->finishTransform();
 }
 
+bool carbon::EditorBridge::canRun(EditorTool tool) const {
+    if (this->isPlaytesting()) return false;
+    switch (tool) {
+        // These work on everything, or on what is copied.
+        case EditorTool::SelectAll:
+        case EditorTool::SelectAllLeft:
+        case EditorTool::SelectAllRight:
+        case EditorTool::UnlockLayers:
+        case EditorTool::ResetUnusedColors:
+            return true;
+        case EditorTool::PasteWithColor:
+            return !GameManager::sharedState()->m_editorClipboard.empty();
+        default:
+            return this->hasSelection();
+    }
+}
+
+void carbon::EditorBridge::run(EditorTool tool) {
+    if (!this->canRun(tool)) return;
+    auto layer = m_ui->m_editorLayer;
+    switch (tool) {
+        case EditorTool::Regroup: m_ui->dynamicGroupUpdate(true); break;
+        case EditorTool::BuildHelper: m_ui->dynamicGroupUpdate(false); break;
+        case EditorTool::CreateLoop: m_ui->createLoop(); break;
+        case EditorTool::CreateGradient: m_ui->createGradientFromSelection(); break;
+        case EditorTool::CreateExtras: m_ui->createRockBases(m_ui->getSelectedObjects()); break;
+        case EditorTool::AlignX: m_ui->alignObjectsOnAxis(m_ui->getSelectedObjects(), false); break;
+        case EditorTool::AlignY: m_ui->alignObjectsOnAxis(m_ui->getSelectedObjects(), true); break;
+        case EditorTool::DistributeX: m_ui->alignObjects(m_ui->getSelectedObjects(), false); break;
+        case EditorTool::DistributeY: m_ui->alignObjects(m_ui->getSelectedObjects(), true); break;
+        case EditorTool::SelectAll: m_ui->selectAll(); break;
+        case EditorTool::SelectAllLeft: m_ui->selectAllWithDirection(true); break;
+        case EditorTool::SelectAllRight: m_ui->selectAllWithDirection(false); break;
+        case EditorTool::NewGroupX: m_ui->assignNewGroups(false); break;
+        case EditorTool::NewGroupY: m_ui->assignNewGroups(true); break;
+        case EditorTool::CopyWithColor: m_ui->doCopyObjects(true); break;
+        case EditorTool::PasteWithColor: m_ui->doPasteObjects(true); break;
+        // The window clears every locked layer's bit and the count itself.
+        case EditorTool::UnlockLayers:
+            for (auto&& locked : layer->m_lockedLayers) locked = false;
+            layer->m_lockedLayerCount = 0;
+            break;
+        case EditorTool::ResetUnusedColors: layer->resetUnusedColorChannels(); break;
+        case EditorTool::UncheckPortals: m_ui->uncheckPortals(); break;
+    }
+    this->refreshAfterSelectionChange();
+}
+
+bool carbon::EditorBridge::isViewOptionOn(int tag) const {
+    return m_ui->getViewButtonState(tag);
+}
+
+void carbon::EditorBridge::toggleViewOption(int tag) {
+    m_ui->toggleViewOption(tag);
+}
+
 bool carbon::EditorBridge::isShown(Control control) const {
     CCNode* node = nullptr;
     switch (control) {

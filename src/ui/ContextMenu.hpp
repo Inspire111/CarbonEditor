@@ -24,6 +24,10 @@ namespace carbon {
             std::function<bool()> enabled;  // asked every frame while the menu is open
             std::function<void()> run;
             bool endsGroup = false;         // a divider follows the row
+            // A row that is on or off shows a tick while on, asked every frame. Clicking a row that
+            // keeps the menu open runs it and leaves the menu up (the View menu's toggles).
+            std::function<bool()> checked;
+            bool keepsOpen = false;
         };
 
         static ContextMenu* create(EditorBridge& bridge);
@@ -34,10 +38,15 @@ namespace carbon {
         // The canvas menu, with a corner at screenPoint (in points, not rotated with the camera).
         // worldPoint is the same point in the level, where Paste centers what it pastes.
         void openEditMenu(cocos2d::CCPoint screenPoint, cocos2d::CCPoint worldPoint, bool onObject);
-        // A menu of these rows. anywhere: it may cover the panel, which opens it.
-        void open(cocos2d::CCPoint screenPoint, std::vector<Item> items, bool anywhere);
+        // A menu of these rows. anywhere: it may cover the panel, which opens it. owner: who opened
+        // it, for closedThisFrame (0 for no one in particular).
+        void open(cocos2d::CCPoint screenPoint, std::vector<Item> items, bool anywhere, int owner = 0);
         void close();
         bool isOpen() const { return m_open; }
+        bool isOpenFor(int owner) const { return m_open && m_owner == owner; }
+        // Whether this frame's press closed the owner's menu: the top bar's dropdown buttons then
+        // leave it closed instead of opening it again.
+        bool closedThisFrame(int owner) const;
         bool contains(cocos2d::CCPoint screenPoint);
 
         // Highlights the row under this screen point.
@@ -64,6 +73,9 @@ namespace carbon {
         std::vector<cocos2d::CCLayerColor*> m_dividers;
 
         bool m_open = false;
+        int m_owner = 0;
+        int m_lastClosedOwner = 0;
+        unsigned m_lastClosedFrame = 0;
         cocos2d::CCRect m_area;  // empty until the shell lays it out: the whole screen
         EditorBridge::SelectionStamp m_selection;
     };

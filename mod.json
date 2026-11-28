@@ -3,10 +3,10 @@
 	"gd": {
 		"win": "2.2091"
 	},
-	"id": "yourname.carbon-editor",
+	"id": "inspire.carbon-editor",
 	"name": "Carbon Editor",
 	"version": "v0.1.0",
-	"developer": "yourname",
+	"developer": "Inspire",
 	"description": "A mode-less, keyboard-and-mouse level editor UI",
 	"tags": ["editor", "enhancement"],
 	"dependencies": {

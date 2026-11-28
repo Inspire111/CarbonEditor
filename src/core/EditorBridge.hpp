@@ -277,6 +277,26 @@ namespace carbon {
         // endTransformDrag: every object goes where it was when the drag began, plus `offset`.
         void dragMove(cocos2d::CCPoint offset);
 
+        // The commands of vanilla's Editor Commands window (its toolbox), which the top bar's Tools
+        // menu lists. Each runs what EditorCommandsPopup::onCommand runs for it (read from the
+        // 2.2091 binary).
+        enum class EditorTool {
+            Regroup, BuildHelper, CreateLoop, CreateGradient, CreateExtras,
+            AlignX, AlignY, DistributeX, DistributeY,
+            SelectAll, SelectAllLeft, SelectAllRight,
+            NewGroupX, NewGroupY,
+            CopyWithColor, PasteWithColor,
+            UnlockLayers, ResetUnusedColors, UncheckPortals,
+        };
+        // Whether it has something to work on: a selection, or something copied.
+        bool canRun(EditorTool tool) const;
+        void run(EditorTool tool);
+
+        // The options of vanilla's View tab, by the tag its buttons pass to EditorUI::toggleViewOption
+        // (setupViewMenu, read from the 2.2091 binary). Toggling shows vanilla's "On" or "Off" note.
+        bool isViewOptionOn(int tag) const;
+        void toggleViewOption(int tag);
+
         // Vanilla's controls on the canvas: its warp control (vanilla's transform control) and its
         // rotate and scale controls. Each shows for the selection and follows it, and goes away
         // when nothing is selected.

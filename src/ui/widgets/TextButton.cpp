@@ -84,6 +84,7 @@ void carbon::TextButton::setEnabled(bool enabled) {
 void carbon::TextButton::selected() {
     CCMenuItem::selected();
     this->redraw();
+    if (m_bEnabled && m_onPress) m_onPress();
 }
 
 void carbon::TextButton::unselected() {

@@ -4,7 +4,7 @@ A Windows-only Geode mod that replaces Geometry Dash's level editor UI with a mo
 
 **The full spec and build plan is [PLAN.md](PLAN.md). Read it before starting any work.**
 
-**Status:** Phases 0–6 done (26 Nov 2026). The changes requested after Phase 6's test also passed in game (27 Nov 2026, PLAN.md Phase 6). So did Unified Colors (27 Nov 2026, PLAN.md Phase 6). So did Transform, snapping and Common Colors (28 Nov 2026, PLAN.md Phase 6). The move control and top bar (28 Nov 2026, PLAN.md Phase 6) wait for their in-game test. Phase 7 (hardening and release) comes after.
+**Status:** Phases 0–6 done (26 Nov 2026). The changes requested after Phase 6's test also passed in game (27 Nov 2026, PLAN.md Phase 6). So did Unified Colors (27 Nov 2026, PLAN.md Phase 6). So did Transform, snapping and Common Colors (28 Nov 2026, PLAN.md Phase 6). So did the move control, the top bar and its Tools and View menus (28 Nov 2026, PLAN.md Phase 6). Phase 7 (hardening and release) comes after.
 
 Carbon is a personal mod. It won't be submitted to the Geode Index, which rejects mods that are mostly AI-written, so don't add index-submission steps.
 
@@ -60,4 +60,4 @@ Carbon is GPL-3.0. Code copied from Tinker or Silly API (GPL-3) must keep its or
 
 ## Open items
 
-- Mod ID: `yourname.carbon-editor` is a placeholder that can stay. Changing it later resets Carbon's saved favorites and settings.
+- None. The developer is Inspire and the mod ID `inspire.carbon-editor` (since 28 Nov 2026; it was the placeholder `yourname.carbon-editor`). Changing the ID again would reset Carbon's saved favorites and settings.

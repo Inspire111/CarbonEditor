@@ -43,8 +43,9 @@ namespace carbon {
     // context menu's CCMenu handles its clicks.
     class ContextMenuRow : public CCMenuItem {
     public:
-        static ContextMenuRow* create(ContextMenu* owner, std::size_t index, std::string const& text, std::string const& shortcut) {
+        static ContextMenuRow* create(ContextMenu* owner, std::size_t index, std::string const& text, std::string const& shortcut, bool tickColumn) {
             auto ret = new ContextMenuRow();
+            ret->m_tickColumn = tickColumn;
             if (ret->init(owner, index, text, shortcut)) {
                 ret->autorelease();
                 return ret;
@@ -55,7 +56,7 @@ namespace carbon {
 
         // The width the text and keybind need, padding included.
         float naturalWidth() const {
-            float width = 2 * theme::menuPaddingX + m_label->getScaledContentSize().width;
+            float width = 2 * theme::menuPaddingX + this->textLeft() - theme::menuPaddingX + m_label->getScaledContentSize().width;
             if (m_hasShortcut) {
                 width += theme::menuShortcutGap + m_shortcut->getScaledContentSize().width;
             }
@@ -71,6 +72,12 @@ namespace carbon {
         void setHovered(bool hovered) {
             if (m_hovered == hovered) return;
             m_hovered = hovered;
+            this->redraw();
+        }
+
+        void setChecked(bool checked) {
+            if (m_checked == checked) return;
+            m_checked = checked;
             this->redraw();
         }
 
@@ -110,7 +117,7 @@ namespace carbon {
             m_label = Label::create(text, theme::fontRegular);
             m_label->setScale(theme::bodyText / theme::fontEm);
             m_label->setAnchorPoint({0.f, 0.5f});
-            m_label->setPosition({theme::menuPaddingX, theme::menuRowHeight / 2.f});
+            m_label->setPosition({this->textLeft(), theme::menuRowHeight / 2.f});
             this->addChild(m_label);
 
             m_shortcut = Label::create(shortcut, theme::fontRegular);
@@ -135,6 +142,18 @@ namespace carbon {
 
             m_label->setColor(m_bEnabled ? theme::textPrimary : theme::textDisabled);
             m_shortcut->setColor(m_bEnabled ? theme::textSecondary : theme::textDisabled);
+            if (m_checked) {
+                auto color = m_bEnabled ? theme::accent : theme::textDisabled;
+                drawIcon(
+                    m_highlight, Icon::Check, {theme::menuPaddingX + theme::menuTickWidth / 2.f, size.height / 2.f},
+                    theme::menuTickSize, theme::toColor4F(color)
+                );
+            }
+        }
+
+        // Rows of a menu with ticks leave room for them on the left.
+        float textLeft() const {
+            return theme::menuPaddingX + (m_tickColumn ? theme::menuTickWidth : 0.f);
         }
 
         ContextMenu* m_owner = nullptr;  // the menu holding this row, which outlives it
@@ -144,6 +163,8 @@ namespace carbon {
         Label* m_shortcut = nullptr;
         bool m_hasShortcut = false;
         bool m_hovered = false;
+        bool m_checked = false;
+        bool m_tickColumn = false;
     };
 }
 
@@ -204,11 +225,12 @@ void carbon::ContextMenu::openEditMenu(CCPoint screenPoint, CCPoint worldPoint, 
     this->open(screenPoint, std::move(items), false);
 }
 
-void carbon::ContextMenu::open(CCPoint screenPoint, std::vector<Item> items, bool anywhere) {
+void carbon::ContextMenu::open(CCPoint screenPoint, std::vector<Item> items, bool anywhere, int owner) {
     if (items.empty()) return this->close();
     this->raiseTouchPriority();
     m_items = std::move(items);
     m_open = true;
+    m_owner = owner;
     this->setVisible(true);
     this->build();
 
@@ -237,8 +259,9 @@ void carbon::ContextMenu::build() {
     m_dividers.clear();
 
     float width = theme::menuMinWidth;
+    bool ticks = std::any_of(m_items.begin(), m_items.end(), [](Item const& item) { return item.checked != nullptr; });
     for (std::size_t i = 0; i < m_items.size(); ++i) {
-        auto row = ContextMenuRow::create(this, i, m_items[i].text, m_items[i].shortcut);
+        auto row = ContextMenuRow::create(this, i, m_items[i].text, m_items[i].shortcut, ticks);
         m_menu->addChild(row);
         m_rows.push_back(row);
         width = std::max(width, row->naturalWidth());
@@ -281,6 +304,8 @@ void carbon::ContextMenu::build() {
 void carbon::ContextMenu::close() {
     if (!m_open) return;
     m_open = false;
+    m_lastClosedOwner = m_owner;
+    m_lastClosedFrame = CCDirector::get()->getTotalFrames();
     this->setVisible(false);
     for (auto row : m_rows) {
         row->setHovered(false);
@@ -311,13 +336,25 @@ void carbon::ContextMenu::refresh() {
     for (std::size_t i = 0; i < m_rows.size(); ++i) {
         auto const& enabled = m_items[i].enabled;
         m_rows[i]->setEnabled(!enabled || enabled());
+        auto const& checked = m_items[i].checked;
+        m_rows[i]->setChecked(checked && checked());
     }
+}
+
+bool carbon::ContextMenu::closedThisFrame(int owner) const {
+    return !m_open && owner != 0 && m_lastClosedOwner == owner
+        && m_lastClosedFrame == CCDirector::get()->getTotalFrames();
 }
 
 void carbon::ContextMenu::runItem(std::size_t index) {
     // A row pressed before the menu closed (by Esc, say) can still be released; ignore it then.
     if (!m_open || index >= m_items.size()) return;
     auto run = m_items[index].run;
+    if (m_items[index].keepsOpen) {
+        if (run) run();
+        this->refresh();
+        return;
+    }
     this->close();
     if (run) run();
 }

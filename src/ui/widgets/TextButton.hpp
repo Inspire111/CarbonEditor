@@ -19,6 +19,8 @@ namespace carbon {
         void setWidth(float width);
         void setHovered(bool hovered);
         void setActive(bool active);
+        // Runs when the button is pressed, before the click (which comes on release).
+        void setOnPress(std::function<void()> onPress) { m_onPress = std::move(onPress); }
 
         void setEnabled(bool enabled) override;
         void selected() override;
@@ -32,6 +34,7 @@ namespace carbon {
         cocos2d::CCDrawNode* m_background = nullptr;
         geode::Label* m_label = nullptr;
         std::function<void()> m_onClick;
+        std::function<void()> m_onPress;
         bool m_hovered = false;
         bool m_active = false;
     };
