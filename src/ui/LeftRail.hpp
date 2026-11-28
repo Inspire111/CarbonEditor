@@ -11,9 +11,9 @@ namespace carbon {
     class EditorBridge;
     class IconButton;
 
-    // The icon rail on the left edge: settings and pause, then music playback, playtest, stop
-    // playtest and Save and Play, then the link controls. At the bottom, a button hides or shows
-    // Carbon's UI; while it is hidden that button is all the rail shows.
+    // The icon rail on the left edge, below the top bar: music playback, playtest, stop playtest and Save
+    // and Play, then the link controls (pause and settings are on the top bar). At the bottom, a
+    // button hides or shows Carbon's UI; while it is hidden that button is all the rail shows.
     class LeftRail : public cocos2d::CCNode {
     public:
         static LeftRail* create(EditorBridge& bridge, std::function<void()> onToggleUI);
@@ -41,8 +41,6 @@ namespace carbon {
         bool m_uiHidden = false;
         std::vector<cocos2d::CCLayerColor*> m_dividers;
 
-        IconButton* m_settings = nullptr;
-        IconButton* m_pause = nullptr;
         IconButton* m_music = nullptr;
         IconButton* m_playtest = nullptr;
         IconButton* m_stop = nullptr;

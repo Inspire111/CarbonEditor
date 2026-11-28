@@ -134,6 +134,11 @@ namespace carbon {
         bool zLayerFixed = false;  // vanilla never changes its Z layer
         ObjectColor base;
         ObjectColor detail;
+        // Its transform as the Transform section shows it: the rotation from -180 to 180 degrees,
+        // clockwise as GD turns, and the scale as vanilla's scale control reads it.
+        float rotation = 0.f;
+        float scaleX = 1.f;
+        float scaleY = 1.f;
 
         ObjectColor const& color(ColorPart part) const { return part == ColorPart::Base ? base : detail; }
     };

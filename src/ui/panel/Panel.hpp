@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/CommonColors.hpp"
 #include "core/EditorBridge.hpp"
 #include "core/UnifiedColors.hpp"
 #include "ui/ContextMenu.hpp"
@@ -19,22 +20,30 @@
 namespace carbon {
     class ColorSlider;
     class ColorSwatch;
+    class Disclosure;
     class GroupChip;
+    class IconButton;
     class NumberField;
     class TextButton;
     class Tooltip;
 
     // The settings panel along the right edge (PLAN.md, Phase 6). It shows the selection, with
-    // its sections in a fixed order (Groups, Colors, Layers, Flow Control, Visual Options,
-    // Gameplay Options), each only when it applies, and slides away when nothing is selected.
-    // Every section is edited here, through EditorBridge. Colors does it the Unified Colors way
-    // when that is on for the level, and otherwise opens vanilla's color popups. InputRouter feeds
-    // it hover, the wheel, presses and drags on its numbers and sliders, right clicks, and the
-    // keys its fields need.
+    // its sections in a fixed order (Transform, Groups, Colors, Layers, Flow Control, Visual
+    // Options, Gameplay Options), each only when it applies, and slides away when nothing is
+    // selected. Every section is edited here, through EditorBridge. Colors does it the Unified
+    // Colors way when that is on for the level, and otherwise opens vanilla's color popups; both
+    // end with Common Colors. InputRouter feeds it hover, the wheel, presses and drags on its
+    // numbers, sliders and Common Colors, right clicks, and the keys its fields need.
     class Panel : public cocos2d::CCNode {
     public:
         // The panel's number fields, which keep their identity across rebuilds.
         enum class Field {
+            // Transform: the selection's center, and every object's rotation and scale.
+            PositionX,
+            PositionY,
+            Rotation,
+            ScaleX,
+            ScaleY,
             AddGroup,
             GroupIDOffset,
             EditorLayer,
@@ -55,8 +64,9 @@ namespace carbon {
 
         static Panel* create(EditorBridge& bridge, UnifiedColors& unified);
 
-        // Lays it out along the right edge of a screen of this size, full height.
-        void layout(cocos2d::CCSize screen);
+        // Lays it out along the right edge of a screen of this size, from the bottom up to `top`
+        // points below the screen's top (the top bar).
+        void layout(cocos2d::CCSize screen, float top);
         // Runs every frame: follows the selection and its values, slides in while something is
         // selected and away while nothing is, scrolls smoothly and times the tooltip.
         void refresh(float dt);
@@ -91,6 +101,12 @@ namespace carbon {
         // (the whole press is one undo step, ended by endDrag). False when the slider is greyed out.
         bool beginSlider(std::size_t slider, float screenX);
         void dragSlider(float screenX);
+        // The Common Colors box under a screen point, if any.
+        std::optional<std::size_t> commonColorAt(cocos2d::CCPoint screenPoint);
+        // Shows a box as pressed while the button is held on it (none: no box).
+        void pressCommonColor(std::optional<std::size_t> index);
+        // A click on a box: its color goes on every selected object's Base, or its Detail.
+        void applyCommonColor(std::size_t index, bool detail);
         // The rows of the right-click menu at a screen point, or none.
         std::vector<ContextMenu::Item> menuItemsAt(cocos2d::CCPoint screenPoint);
         // Whether one of its fields is being typed in, and the keys InputRouter passes on to it.
@@ -135,6 +151,13 @@ namespace carbon {
             bool enabled;
             std::function<void()> onClick;
         };
+        // What the tooltip describes: a group chip, or a Common Colors box.
+        struct TooltipTarget {
+            GroupChip* chip = nullptr;
+            std::optional<std::size_t> commonColor;
+            bool operator==(TooltipTarget const&) const = default;
+            bool empty() const { return !chip && !commonColor; }
+        };
 
         Panel(EditorBridge& bridge, UnifiedColors& unified);
         bool init() override;
@@ -149,8 +172,13 @@ namespace carbon {
         // so no widget is taken away while it handles a click. keepFocus: the selection is the
         // same, so the field being typed in gets the keyboard back.
         void rebuild(bool keepFocus, SelectionSummary summary);
+        void addTransformSection();
+        // Scale X and Scale Y's lock: a padlock on a bracket joining the two fields.
+        void addScaleLock(float topMiddle, float bottomMiddle);
         void addGroupsSection();
         void addColorsSection();
+        // The collapsible row of the colors the level uses most, at the end of Colors.
+        void addCommonColors();
         // Colors the default way: the channels, and vanilla's popups.
         void addDefaultColors();
         void addColorPopupButtons();
@@ -167,7 +195,7 @@ namespace carbon {
         void addTextRow(std::string const& label, std::string const& value, bool secondaryValue = false);
         void addHint(std::string const& text);
         void addButtonRow(std::vector<TextButton*> const& buttons);
-        NumberField* addFieldRow(std::string const& label, Field field, std::optional<int> value, int min, int max);
+        NumberField* addFieldRow(std::string const& label, Field field, std::optional<int> value, int min, int max, int decimals = 0, bool trimZeros = false);
         void addCheckBoxes(std::vector<std::pair<ObjectFlag, char const*>> const& flags);
         // Two to a row, as space allows.
         void addToggles(std::vector<Toggle> const& toggles);
@@ -175,7 +203,7 @@ namespace carbon {
         std::size_t flagHolders(ObjectFlag flag) const;
         geode::Label* makeLabel(std::string const& text, float size, cocos2d::ccColor3B color, bool semibold = false);
         TextButton* makeButton(std::string const& text, std::function<void()> onClick, bool enabled = true);
-        NumberField* makeField(Field field, std::optional<int> value, int min, int max, float width, std::string placeholder, bool confirmOnBlur, int decimals = 0);
+        NumberField* makeField(Field field, std::optional<int> value, int min, int max, float width, std::string placeholder, bool confirmOnBlur, int decimals = 0, bool trimZeros = false);
         ColorSwatch* makeSwatch(cocos2d::ccColor3B fill, std::function<void()> onClick, bool enabled);
         NumberField* findField(Field field) const;
 
@@ -195,6 +223,13 @@ namespace carbon {
         void toggleFixed(ColorPart part, int channel);
         // Asks before Unified Colors takes over channels 1 to 4 of a level that used them.
         void confirmColorSetup();
+        void toggleCommonColors();
+        // The Transform section's pivot and scale lock, which the panel remembers between sessions.
+        EditorBridge::TransformOptions transformOptions() const;
+        void setPivotEach(bool each);
+        void toggleScaleLock();
+        // During a Scale drag with the lock on, the other scale's field shows its new value too.
+        void previewLockedScale(Field dragged, int value);
         // Shows a slider value set on every selected object (during a drag), or that they differ.
         void previewColor(ColorPart part, unified::Slider slider, std::optional<int> value);
         bool isDragging() const { return m_drag.has_value() || m_sliderDrag.has_value(); }
@@ -203,8 +238,10 @@ namespace carbon {
         void applyScroll();
         void updateScrollbar();
         void updateHover();
-        void setTooltipChip(GroupChip* chip);
+        void setTooltipTarget(TooltipTarget target);
         void showTooltip();
+        // Where the tooltip's target is on the screen.
+        std::optional<cocos2d::CCRect> tooltipRect() const;
 
         EditorBridge& m_bridge;
         UnifiedColors& m_unified;
@@ -232,6 +269,15 @@ namespace carbon {
         std::vector<ColorSwatch*> m_swatches;
         std::vector<ColorRow> m_colorRows;
         std::array<ColorView, 2> m_colorViews;  // Base, then Detail
+        std::vector<Disclosure*> m_disclosures;
+        // Common Colors. The list is read again when the row opens, the selection changes, or the
+        // level's color mode does, never after a click on one, so the boxes stay where they are.
+        bool m_commonColorsOpen = false;   // closed at the start of every editor session
+        bool m_commonColorsStale = true;
+        bool m_commonColorsUnified = false;  // the kind of list it holds
+        std::vector<CommonColor> m_commonColors;
+        std::vector<ColorSwatch*> m_commonSwatches;  // in m_content, outside the menu
+        std::optional<std::size_t> m_pressedCommonColor;
         float m_groupsTop = 0.f;     // the Groups section, in content space, for its right-click menu
         float m_groupsBottom = 0.f;
 
@@ -248,7 +294,7 @@ namespace carbon {
 
         cocos2d::CCPoint m_hoverPoint;
         bool m_hasHoverPoint = false;
-        GroupChip* m_tooltipChip = nullptr;
+        TooltipTarget m_tooltipTarget;
         float m_tooltipTimer = 0.f;
     };
 }

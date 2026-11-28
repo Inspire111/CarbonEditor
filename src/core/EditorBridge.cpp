@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <unordered_set>
 
 using namespace geode::prelude;
@@ -175,6 +176,58 @@ namespace {
         return nullptr;
     }
 
+    // The Transform section shows rotations from -180 (left out) to 180 degrees. GD turns objects
+    // clockwise for positive angles.
+    double normalizeDegrees(double degrees) {
+        double wrapped = std::fmod(degrees + 180.0, 360.0);
+        if (wrapped <= 0.0) wrapped += 360.0;
+        return wrapped - 180.0;
+    }
+
+    // A scale rounded to thousandths, as GD rounds it, so a change smaller than that is no change.
+    long long scaleKey(float scale) {
+        return std::llround(static_cast<double>(scale) * 1000.0);
+    }
+
+    // Objects share a rotation or scale for Center when they are this close, which covers every
+    // pair the panel shows as one value (it rounds to hundredths of a degree and thousandths).
+    constexpr double kSharedRotation = 0.01;
+    constexpr double kSharedScale = 0.001;
+
+    double clampScale(double scale) {
+        return std::clamp(scale, carbon::EditorBridge::kMinScale, carbon::EditorBridge::kMaxScale);
+    }
+
+    // Moves closer than this, in level units, are no move.
+    constexpr float kPositionEpsilon = 0.001f;
+
+    bool samePoint(CCPoint a, CCPoint b) {
+        return std::abs(a.x - b.x) < kPositionEpsilon && std::abs(a.y - b.y) < kPositionEpsilon;
+    }
+
+    // A point turned clockwise around the pivot, as vanilla's rotateObjects moves the objects it
+    // turns as one.
+    CCPoint turnedAround(CCPoint point, CCPoint pivot, double degrees) {
+        double radians = -degrees * std::numbers::pi / 180.0;
+        double cosA = std::cos(radians);
+        double sinA = std::sin(radians);
+        double dx = point.x - pivot.x;
+        double dy = point.y - pivot.y;
+        return {static_cast<float>(pivot.x + dx * cosA - dy * sinA), static_cast<float>(pivot.y + dx * sinA + dy * cosA)};
+    }
+
+    // The scale vanilla's scale control shows (GameObjectEditorState::loadValues): GD's own scale
+    // over the object's pixel scale.
+    float editorScale(float scale, float pixelScale) {
+        return pixelScale != 0.f ? scale / pixelScale : scale;
+    }
+
+    // The sender tag EditorUI::activateScaleControl takes for the uniform scale control.
+    constexpr int kUniformScaleTag = 45;
+
+    // Vanilla's grid counts its rows from the ground, 90 units up (EditorUI::getGridSnappedPos).
+    constexpr float kGridOriginY = 90.f;
+
     // Puts the object's own group list in the given order. It must already hold exactly those
     // groups, so only the order changes; which groups it is in always changes through vanilla.
     void reorderGroups(GameObject* object, std::vector<int> const& order) {
@@ -282,6 +335,12 @@ void carbon::EditorBridge::refreshAfterSelectionChange() {
     m_ui->updateObjectInfoLabel();
     m_ui->updateScaleControl();
     m_ui->updateTransformControl();
+    // The rotate control moves to the selection as vanilla's moves move it (moveObjectCall, read
+    // from the 2.2091 binary): with the flag set, activateRotationControl puts it there again.
+    if (this->hasSelection() && this->isShown(Control::Rotate)) {
+        m_ui->m_canActivateControls = true;
+        m_ui->activateRotationControl(nullptr);
+    }
 }
 
 GameObject* carbon::EditorBridge::soleSelection() const {
@@ -370,6 +429,8 @@ bool carbon::EditorBridge::canRun(EditAction action) const {
         case EditAction::GoToLayer:
         case EditAction::Copy:
         case EditAction::Duplicate:
+        case EditAction::SnapToGrid:
+        case EditAction::SnapToHalfGrid:
             return this->hasSelection();
     }
     return false;
@@ -390,6 +451,8 @@ void carbon::EditorBridge::run(EditAction action, CCPoint worldPoint) {
             break;
         case EditAction::PasteState: m_ui->onPasteState(nullptr); break;
         case EditAction::PasteColor: m_ui->onPasteColor(nullptr); break;
+        case EditAction::SnapToGrid: this->snapToGrid(false); break;
+        case EditAction::SnapToHalfGrid: this->snapToGrid(true); break;
     }
     this->refreshAfterSelectionChange();
 }
@@ -431,6 +494,10 @@ std::string carbon::EditorBridge::shortcutFor(EditAction action) const {
         case EditAction::CopyValues: id = GJActionID::CopyValues; break;
         case EditAction::PasteState: id = GJActionID::PasteState; break;
         case EditAction::PasteColor: id = GJActionID::PasteColor; break;
+        // Vanilla has no action for these, so GD's keybinds have none either.
+        case EditAction::SnapToGrid:
+        case EditAction::SnapToHalfGrid:
+            return "";
     }
 
     auto keybinds = GJKeybindManager::sharedState();
@@ -945,8 +1012,364 @@ carbon::ObjectFacts carbon::EditorBridge::facts(GameObject* object) const {
     facts.zLayerFixed = object->m_zFixedZLayer;
     facts.base = this->colorFacts(object, ColorPart::Base);
     facts.detail = this->colorFacts(object, ColorPart::Detail);
-
+    auto placement = this->readPlacement(object);
+    facts.rotation = static_cast<float>(normalizeDegrees(placement.rotationX));
+    facts.scaleX = placement.scaleX;
+    facts.scaleY = placement.scaleY;
     return facts;
+}
+
+void carbon::EditorBridge::forEachLevelColor(std::function<void(ObjectColor const&)> const& visit) const {
+    for (auto object : CCArrayExt<GameObject*>(m_ui->m_editorLayer->m_objects)) {
+        if (!object) continue;
+        for (auto part : {ColorPart::Base, ColorPart::Detail}) {
+            auto color = this->colorFacts(object, part);
+            if (color.changeable) visit(color);
+        }
+    }
+}
+
+ccColor3B carbon::EditorBridge::shownColor(ColorState const& state) const {
+    // The editor's live colors, which it copies from the level every frame, player colors included.
+    auto effects = m_ui->m_editorLayer->m_effectManager;
+    auto color = effects ? effects->activeColorForIndex(state.channel) : ccColor3B{255, 255, 255};
+    if (!state.hasHSV()) return color;
+    return GameToolbox::transformColor(
+        color, cocos2d::cchsv(state.hue, state.saturation, state.brightness, state.absoluteSaturation, state.absoluteBrightness)
+    );
+}
+
+bool carbon::EditorBridge::channelBlends(int channel) const {
+    auto action = existingChannel(this->levelColors(), channel);
+    return action && action->m_blending;
+}
+
+void carbon::EditorBridge::setColor(std::vector<GameObject*> const& objects, bool detail, ColorState const& state) {
+    this->editObjects(objects, [this, detail, &state](GameObject* object) {
+        auto part = detail ? ColorPart::Detail : ColorPart::Base;
+        // The panel shows an object whose only color is its Detail under Detail; a Base color goes there.
+        if (!detail && !this->colorFacts(object, ColorPart::Base).changeable) part = ColorPart::Detail;
+        auto color = this->colorFacts(object, part);
+        if (!color.changeable) return;
+        this->writeColor(object, part, color.state, state);
+    });
+}
+
+carbon::EditorBridge::Placement carbon::EditorBridge::readPlacement(GameObject* object) const {
+    Placement placement;
+    placement.position = object->getPosition();
+    placement.rotationX = object->getRotationX();
+    placement.rotationY = object->getRotationY();
+    placement.scaleX = editorScale(object->m_scaleX, object->m_pixelScaleX);
+    placement.scaleY = editorScale(object->m_scaleY, object->m_pixelScaleY);
+    return placement;
+}
+
+bool carbon::EditorBridge::samePlacement(Placement const& a, Placement const& b) {
+    return samePoint(a.position, b.position)
+        && a.rotationX == b.rotationX && a.rotationY == b.rotationY
+        && scaleKey(a.scaleX) == scaleKey(b.scaleX) && scaleKey(a.scaleY) == scaleKey(b.scaleY);
+}
+
+void carbon::EditorBridge::applyPlacement(GameObject* object, Placement const& to) {
+    auto now = this->readPlacement(object);
+    // moveObject keeps the object inside the level and files it in the section for its new place.
+    if (!samePoint(now.position, to.position)) m_ui->moveObject(object, to.position - now.position);
+    if (now.rotationX != to.rotationX || now.rotationY != to.rotationY) {
+        // What rotateObjects writes: one rotation, or both of a skewed object's.
+        if (to.rotationX == to.rotationY) {
+            object->setRotation(to.rotationX);
+        }
+        else {
+            object->setRotationX(to.rotationX);
+            object->setRotationY(to.rotationY);
+            object->m_isDirty = true;
+        }
+    }
+    // What scaleObjects writes (GameObject::updateCustomScaleX, which rounds to thousandths), with
+    // the object's pixel scale.
+    float pixelX = object->m_pixelScaleX != 0.f ? object->m_pixelScaleX : 1.f;
+    float pixelY = object->m_pixelScaleY != 0.f ? object->m_pixelScaleY : 1.f;
+    if (scaleKey(now.scaleX) != scaleKey(to.scaleX)) object->updateCustomScaleX(to.scaleX * pixelX);
+    if (scaleKey(now.scaleY) != scaleKey(to.scaleY)) object->updateCustomScaleY(to.scaleY * pixelY);
+}
+
+std::vector<carbon::EditorBridge::Placement> carbon::EditorBridge::transformed(
+    std::vector<Placement> const& from, TransformValue value, bool typed, double amount,
+    TransformOptions options, CCPoint center, CCPoint pivot
+) {
+    auto to = from;
+    if (from.empty()) return to;
+    bool several = from.size() > 1;
+
+    switch (value) {
+        case TransformValue::X:
+        case TransformValue::Y: {
+            // The whole selection moves; a typed value is where its center lands.
+            bool horizontal = value == TransformValue::X;
+            double start = horizontal ? center.x : center.y;
+            auto shift = static_cast<float>(typed ? amount - start : amount);
+            for (auto& placement : to) (horizontal ? placement.position.x : placement.position.y) += shift;
+            break;
+        }
+
+        case TransformValue::Rotation: {
+            // Center turns the selection as one. A drag turns it by how far it moved, whatever the
+            // objects' own rotations; a typed value needs one rotation they share, and otherwise
+            // sets each object in place.
+            double first = from.front().rotationX;
+            bool shared = std::all_of(from.begin(), from.end(), [first](Placement const& placement) {
+                return std::abs(normalizeDegrees(placement.rotationX - first)) < kSharedRotation;
+            });
+            bool asOne = several && options.pivot == Pivot::Center && (!typed || shared);
+            for (std::size_t i = 0; i < from.size(); ++i) {
+                double current = from[i].rotationX;
+                // Kept from -180 to 180, which also keeps vanilla's own turns from cutting it to whole
+                // degrees (rotateObjects does once a rotation passes 360).
+                double target = normalizeDegrees(typed ? amount : current + amount);
+                double turn = target - current;
+                to[i].rotationX = static_cast<float>(target);
+                to[i].rotationY = static_cast<float>(from[i].rotationY + turn);
+                // Each turn differs from the others by whole turns only, so the shape holds.
+                if (asOne) to[i].position = turnedAround(from[i].position, pivot, turn);
+            }
+            break;
+        }
+
+        case TransformValue::ScaleX:
+        case TransformValue::ScaleY: {
+            bool horizontal = value == TransformValue::ScaleX;
+            auto primary = [horizontal](Placement const& placement) {
+                return static_cast<double>(horizontal ? placement.scaleX : placement.scaleY);
+            };
+            double first = primary(from.front());
+            bool shared = std::all_of(from.begin(), from.end(), [&](Placement const& placement) {
+                return std::abs(primary(placement) - first) < kSharedScale;
+            });
+
+            // Center scales the selection as one, by one factor. A drag needs no shared scale: the
+            // factor is how far it moved from their shared scale, or from their average one. A typed
+            // value needs a shared scale, and otherwise sets each object in place.
+            if (several && options.pivot == Pivot::Center && (!typed || shared)) {
+                double reference = first;
+                if (!shared) {
+                    reference = 0.0;
+                    for (auto const& placement : from) reference += primary(placement);
+                    reference /= static_cast<double>(from.size());
+                }
+                double target = clampScale(typed ? amount : reference + amount);
+                double factor = reference > 0.0 ? target / reference : 1.0;
+                double other = options.lockScale ? factor : 1.0;
+                double factorX = horizontal ? factor : other;
+                double factorY = horizontal ? other : factor;
+                for (std::size_t i = 0; i < from.size(); ++i) {
+                    // Objects that shared the scale all get exactly the new one.
+                    double scaled = shared ? target : clampScale(primary(from[i]) * factor);
+                    if (horizontal) {
+                        to[i].scaleX = static_cast<float>(scaled);
+                        if (options.lockScale) to[i].scaleY = static_cast<float>(clampScale(from[i].scaleY * factor));
+                    }
+                    else {
+                        to[i].scaleY = static_cast<float>(scaled);
+                        if (options.lockScale) to[i].scaleX = static_cast<float>(clampScale(from[i].scaleX * factor));
+                    }
+                    // As vanilla's scaleObjects does: the distance to the pivot scales along the level's axes.
+                    to[i].position = CCPoint{
+                        static_cast<float>(pivot.x + (from[i].position.x - pivot.x) * factorX),
+                        static_cast<float>(pivot.y + (from[i].position.y - pivot.y) * factorY),
+                    };
+                }
+                break;
+            }
+
+            for (std::size_t i = 0; i < from.size(); ++i) {
+                double start = primary(from[i]);
+                double target = clampScale(typed ? amount : start + amount);
+                double factor = start > 0.0 ? target / start : 1.0;
+                // Locked, the other scale keeps its ratio to this one.
+                if (horizontal) {
+                    to[i].scaleX = static_cast<float>(target);
+                    if (options.lockScale) to[i].scaleY = static_cast<float>(clampScale(from[i].scaleY * factor));
+                }
+                else {
+                    to[i].scaleY = static_cast<float>(target);
+                    if (options.lockScale) to[i].scaleX = static_cast<float>(clampScale(from[i].scaleX * factor));
+                }
+            }
+            break;
+        }
+    }
+    return to;
+}
+
+CCPoint carbon::EditorBridge::groupCenter(std::vector<GameObject*> const& objects, bool absolute) const {
+    if (objects.empty()) return {0.f, 0.f};
+    return m_ui->getGroupCenter(toArray(objects), absolute);
+}
+
+CCPoint carbon::EditorBridge::selectionCenter() const {
+    return this->groupCenter(this->selection(), true);
+}
+
+void carbon::EditorBridge::finishTransform() {
+    // What vanilla refreshes after its own moves and turns.
+    this->refreshAfterSelectionChange();
+}
+
+void carbon::EditorBridge::setTransform(TransformValue value, double to, TransformOptions options) {
+    if (this->isPlaytesting()) return;
+    this->endTransformDrag();
+    auto objects = this->selection();
+    if (objects.empty()) return;
+
+    std::vector<Placement> from;
+    from.reserve(objects.size());
+    for (auto object : objects) from.push_back(this->readPlacement(object));
+    // Group parents only matter to Center's turns and scales, as in vanilla's controls.
+    auto targets = transformed(from, value, true, to, options, this->groupCenter(objects, true), this->groupCenter(objects, false));
+    bool changes = false;
+    for (std::size_t i = 0; i < from.size() && !changes; ++i) changes = !samePlacement(from[i], targets[i]);
+    if (!changes) return;
+
+    // Vanilla's own step, taken from the selection before it changes. Its second argument leaves
+    // the step out of the undo list when true (read from the 2.2091 binary), so false lists it, as
+    // vanilla's own moves do.
+    m_ui->createUndoObject(UndoCommand::Transform, false);
+    for (std::size_t i = 0; i < objects.size(); ++i) this->applyPlacement(objects[i], targets[i]);
+    m_ui->m_editorLayer->m_buildStats.noteAction();
+    this->finishTransform();
+}
+
+void carbon::EditorBridge::beginTransformDrag() {
+    this->endTransformDrag();
+    auto objects = this->selection();
+    if (objects.empty() || this->isPlaytesting()) return;
+
+    TransformDrag drag;
+    for (auto object : objects) drag.objects.emplace_back(object, this->readPlacement(object));
+    // Made now, from where the objects start, and listed only if the drag changes something.
+    drag.step = m_ui->createUndoObject(UndoCommand::Transform, true);
+    drag.center = this->groupCenter(objects, true);
+    drag.pivot = this->groupCenter(objects, false);
+    m_transformDrag = std::move(drag);
+}
+
+void carbon::EditorBridge::dragTransform(TransformValue value, double offset, TransformOptions options) {
+    if (!m_transformDrag) return;
+    auto& drag = *m_transformDrag;
+    std::vector<Placement> from;
+    from.reserve(drag.objects.size());
+    for (auto const& [object, start] : drag.objects) from.push_back(start);
+    auto targets = transformed(from, value, false, offset, options, drag.center, drag.pivot);
+    for (std::size_t i = 0; i < targets.size(); ++i) this->applyPlacement(drag.objects[i].first.data(), targets[i]);
+    this->finishTransform();
+}
+
+void carbon::EditorBridge::endTransformDrag() {
+    if (!m_transformDrag) return;
+    auto drag = std::move(*m_transformDrag);
+    m_transformDrag.reset();
+    bool changed = std::any_of(drag.objects.begin(), drag.objects.end(), [this](auto const& entry) {
+        return !samePlacement(this->readPlacement(entry.first.data()), entry.second);
+    });
+    if (!changed || !drag.step) return;
+    // A new step clears the redo list, as vanilla's own do.
+    m_ui->m_editorLayer->addToUndoList(drag.step.data(), false);
+    m_ui->m_editorLayer->m_buildStats.noteAction();
+    this->finishTransform();
+}
+
+void carbon::EditorBridge::dragMove(CCPoint offset) {
+    if (!m_transformDrag) return;
+    for (auto const& [object, start] : m_transformDrag->objects) {
+        auto to = start;
+        to.position = start.position + offset;
+        this->applyPlacement(object.data(), to);
+    }
+    this->finishTransform();
+}
+
+bool carbon::EditorBridge::isShown(Control control) const {
+    CCNode* node = nullptr;
+    switch (control) {
+        case Control::Warp: node = m_ui->m_transformControl; break;
+        case Control::Rotate: node = m_ui->m_rotationControl; break;
+        case Control::Scale: node = m_ui->m_scaleControl; break;
+    }
+    return node && node->isVisible();
+}
+
+void carbon::EditorBridge::showControl(Control control) {
+    if (this->isPlaytesting() || !this->hasSelection() || this->isShown(control)) return;
+    // Vanilla's handlers for its Warp, Rotate and Scale buttons (read from the 2.2091 binary). Warp
+    // closes the other two itself; Rotate and Scale close only the warp control.
+    switch (control) {
+        case Control::Warp:
+            m_ui->activateTransformControl(nullptr);
+            break;
+        case Control::Rotate:
+            this->hideControl(Control::Scale);
+            m_ui->activateRotationControl(nullptr);
+            break;
+        case Control::Scale: {
+            this->hideControl(Control::Rotate);
+            // It reads the scale mode from its sender's tag, so it needs one. Vanilla's ShowScale
+            // keybind hands it a plain node tagged 45, the uniform scale (46 is ShowScaleXY).
+            auto sender = CCNode::create();
+            sender->setTag(kUniformScaleTag);
+            m_ui->activateScaleControl(sender);
+            break;
+        }
+    }
+}
+
+void carbon::EditorBridge::hideControl(Control control) {
+    if (!this->isShown(control)) return;
+    switch (control) {
+        case Control::Warp: m_ui->deactivateTransformControl(); break;
+        case Control::Rotate: m_ui->deactivateRotationControl(); break;
+        case Control::Scale: m_ui->deactivateScaleControl(); break;
+    }
+}
+
+void carbon::EditorBridge::hideControls() {
+    for (auto control : {Control::Warp, Control::Rotate, Control::Scale}) this->hideControl(control);
+}
+
+void carbon::EditorBridge::snapToGrid(bool half) {
+    if (this->isPlaytesting()) return;
+    auto objects = this->selection();
+    if (objects.empty()) return;
+
+    // The grid getGridSnappedPos snaps to: the grid layer's cells, with rows from the ground up.
+    auto layer = m_ui->m_editorLayer;
+    float cell = layer->m_drawGridLayer ? layer->m_drawGridLayer->m_gridSize : this->gridSize();
+    if (cell <= 0.f) return;
+    float step = cell / 2.f;
+    float originY = std::fmod(kGridOriginY, cell);
+
+    std::vector<std::pair<GameObject*, CCPoint>> moves;
+    for (auto object : objects) {
+        // Vanilla's free-move snap (EditorUI::ccTouchEnded): the object's point without its own
+        // offset in a cell (offsetForKey, turned and flipped with it) snaps to the grid, and the
+        // offset goes back on. applySpecialOffset flips that offset to the nearer side for the
+        // objects that snap that way (isSpecialSnapObject). The bindings name its two points the
+        // other way round: the first is the offset, the last the snapped point.
+        auto offset = m_ui->getRelativeOffset(object);
+        auto point = object->getPosition() - offset;
+        CCPoint snapped = half
+            ? CCPoint{std::round(point.x / step) * step, originY + std::round((point.y - originY) / step) * step}
+            : m_ui->getGridSnappedPos(point);
+        auto target = snapped + m_ui->applySpecialOffset(offset, object, snapped);
+        auto move = target - object->getPosition();
+        if (!samePoint(move, {0.f, 0.f})) moves.emplace_back(object, move);
+    }
+    if (moves.empty()) return;
+
+    m_ui->createUndoObject(UndoCommand::Transform, false);
+    for (auto const& [object, move] : moves) m_ui->moveObject(object, move);
+    layer->m_buildStats.noteAction();
+    this->finishTransform();
 }
 
 carbon::EditorBridge::Range carbon::EditorBridge::range(ObjectValue value) {

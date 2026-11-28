@@ -18,6 +18,19 @@ namespace carbon {
     struct SelectionSummary {
         std::size_t count = 0;  // selected objects
 
+        // Transform, in the panel's whole units. X and Y are the selection's center, in hundredths
+        // of a level unit. During a playtest none is read: triggers move the objects, and the
+        // panel only shows then.
+        struct Transform {
+            std::optional<int> x;
+            std::optional<int> y;
+            std::optional<int> rotation;  // hundredths of a degree, -180 to 180
+            std::optional<int> scaleX;    // thousandths
+            std::optional<int> scaleY;
+            bool operator==(Transform const&) const = default;
+        };
+        Transform transform;
+
         // Groups, in the order they first appear in the selection.
         struct Group {
             int id = 0;

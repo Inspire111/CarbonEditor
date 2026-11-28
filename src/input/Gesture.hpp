@@ -14,6 +14,8 @@ namespace carbon {
         FieldPress,     // pressed on a panel number, not yet dragged: a click there starts typing
         FieldDrag,      // dragging a panel number sideways to change it
         SliderDrag,     // pressing or dragging one of the panel's color sliders
+        SwatchPress,    // pressing a Common Colors box: released on it, it sets that color
+        MoveDrag,       // dragging a handle of the move control: the selection moves with it
         ArmedDoubleClick,  // the second press of a double-click on an object while one is armed
     };
 }

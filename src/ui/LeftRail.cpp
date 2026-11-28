@@ -36,9 +36,6 @@ bool carbon::LeftRail::init() {
     this->addChild(m_menu);
 
     auto& bridge = m_bridge;
-    m_settings = this->addButton(Icon::Settings, [&bridge] { bridge.openSettings(); });
-    m_pause = this->addButton(Icon::Pause, [&bridge] { bridge.openPauseMenu(); });
-
     m_music = this->addButton(Icon::Music, [&bridge] { bridge.press(VanillaButton::MusicPlayback); });
     // Vanilla's playtest button starts, pauses and resumes the playtest.
     m_playtest = this->addButton(Icon::Play, [&bridge] { bridge.press(VanillaButton::Playtest); });
@@ -63,7 +60,7 @@ bool carbon::LeftRail::init() {
     });
     m_toggleMenu->addChild(m_toggleUI);
 
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 1; ++i) {
         auto divider = CCLayerColor::create(ccc4(theme::border.r, theme::border.g, theme::border.b, 255));
         this->addChild(divider);
         m_dividers.push_back(divider);
@@ -80,21 +77,23 @@ carbon::IconButton* carbon::LeftRail::addButton(Icon icon, std::function<void()>
 }
 
 void carbon::LeftRail::layout(CCSize screen) {
-    this->setContentSize({theme::railWidth, screen.height});
-    m_background->setContentSize({theme::railWidth, screen.height});
-    m_border->setContentSize({theme::dividerWidth, screen.height});
+    // Below the top bar, which runs the screen's whole width.
+    float height = std::max(0.f, screen.height - theme::topBarHeight);
+    this->setContentSize({theme::railWidth, height});
+    m_background->setContentSize({theme::railWidth, height});
+    m_border->setContentSize({theme::dividerWidth, height});
     m_border->setPosition({theme::railWidth - theme::dividerWidth, 0.f});
-    m_menu->setContentSize({theme::railWidth, screen.height});
-    m_toggleMenu->setContentSize({theme::railWidth, screen.height});
+    m_menu->setContentSize({theme::railWidth, height});
+    m_toggleMenu->setContentSize({theme::railWidth, height});
 
-    // Buttons stack down from the top, in three groups with a divider between groups.
+    // Buttons stack down from the top, in two groups with a divider between them. Pause and
+    // settings are on the top bar.
     std::vector<std::vector<IconButton*>> groups{
-        {m_settings, m_pause},
         {m_music, m_playtest, m_stop, m_saveAndPlay},
         {m_link, m_unlink, m_enableLink},
     };
     float x = (theme::railWidth - theme::dividerWidth) / 2.f;
-    float top = screen.height - theme::railGap;
+    float top = height - theme::railGap;
     for (size_t g = 0; g < groups.size(); ++g) {
         if (g > 0) {
             top -= theme::railGroupGap - theme::railGap;
@@ -150,6 +149,5 @@ void carbon::LeftRail::refresh() {
     m_enableLink->setVisible(m_bridge.isShown(VanillaButton::EnableLink));
     m_enableLink->setEnabled(m_bridge.isEnabled(VanillaButton::EnableLink));
     m_enableLink->setActive(m_bridge.areLinkControlsOn());
-    m_dividers[1]->setVisible(!m_uiHidden && (m_link->isVisible() || m_unlink->isVisible() || m_enableLink->isVisible()));
-    m_dividers[0]->setVisible(!m_uiHidden);
+    m_dividers[0]->setVisible(!m_uiHidden && (m_link->isVisible() || m_unlink->isVisible() || m_enableLink->isVisible()));
 }

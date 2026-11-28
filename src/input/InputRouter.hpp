@@ -1,6 +1,8 @@
 #pragma once
 
+#include "core/CarbonEditor.hpp"
 #include "input/Gesture.hpp"
+#include "ui/MoveControl.hpp"
 #include "ui/panel/Panel.hpp"
 
 #include <Geode/Geode.hpp>
@@ -18,6 +20,7 @@ namespace carbon {
     class EditorBridge;
     class HitTest;
     class LassoOverlay;
+    class TopBar;
 
     // Every editor mouse and keyboard event goes through here and becomes a gesture (PLAN.md,
     // Architecture rule 2). It listens to Editor Touch API's events ahead of the API's own
@@ -25,7 +28,10 @@ namespace carbon {
     // and key events for what the context menu, the drawer and the panel need.
     class InputRouter {
     public:
-        InputRouter(EditorBridge& bridge, HitTest const& hitTest, LassoOverlay* lasso, ContextMenu* menu, Drawer* drawer, Panel* panel);
+        InputRouter(
+            EditorBridge& bridge, CarbonEditor& editor, HitTest const& hitTest, LassoOverlay* lasso, MoveControl* moveControl,
+            ContextMenu* menu, Drawer* drawer, Panel* panel, TopBar* topBar
+        );
 
         // The listeners capture `this`.
         InputRouter(InputRouter const&) = delete;
@@ -46,6 +52,14 @@ namespace carbon {
         bool onClose();
         bool onSaveAndPlay();
         bool onLayerKey(bool next);
+        // Keys 1 to 4: the canvas controls.
+        bool onToggleControl(EditorControl control);
+        // A press on the move control's handle drags the selection along it.
+        void beginMoveDrag(MoveControl::Handle handle);
+        void moveDragTo(cocos2d::CCPoint screenPoint);
+        // While a panel number is dragged, the cursor jumps back from the window's left or right
+        // edge to the other side, and the drag goes on, so a value can keep changing.
+        void wrapFieldDragCursor();
 
         bool onTouchBegin(alpha::editor_touch::TouchAction& ret, alpha::dispatcher::Touch* touch);
         bool onTouchMoved(alpha::dispatcher::Touch* touch);
@@ -76,8 +90,11 @@ namespace carbon {
         void resetLeft();
 
         EditorBridge& m_bridge;
+        CarbonEditor& m_editor;
         HitTest const& m_hitTest;
         LassoOverlay* m_lasso;  // child of the EditorUI, which outlives this router
+        MoveControl* m_moveControl;  // the same
+        TopBar* m_topBar;       // the same
         ContextMenu* m_menu;    // the same
         Drawer* m_drawer;       // the same
         Panel* m_panel;         // the same
@@ -95,6 +112,9 @@ namespace carbon {
 
         Panel::Field m_field = Panel::Field::AddGroup;  // the panel number pressed or dragged
         float m_fieldStartX = 0.f;     // where the mouse was then, on the screen
+        std::size_t m_swatch = 0;      // the Common Colors box pressed
+        MoveControl::Handle m_moveHandle = MoveControl::Handle::Both;  // the move control handle dragged
+        cocos2d::CCPoint m_moveStartWorld;  // where its drag began, in the level
 
         // The last click on an object, which a second one soon after at the same spot makes a
         // double-click. While armed, also the object that was under the click before it placed one.

@@ -52,7 +52,23 @@ namespace carbon::theme {
     constexpr float railGap = 4.f;
     constexpr float railGroupGap = 9.f;    // between button groups, with a divider in the middle
 
-    constexpr float layerBarMargin = 4.f;  // from the canvas's top and right edges
+    // The top bar, along the top of the screen right of the rail.
+    constexpr float topBarHeight = 20.f;
+    constexpr float topBarButton = 16.f;    // its icon buttons
+    constexpr float topBarPadding = 3.f;    // from its ends
+    constexpr float topBarGap = 2.f;        // between its buttons
+    constexpr float topBarGroupGap = 6.f;   // between the control buttons and the layers
+
+    // The move control on the canvas: an arrow along X, one along Y, and a square for both.
+    constexpr ccColor3B axisX{0xE0, 0x5A, 0x50};
+    constexpr ccColor3B axisY{0x6C, 0xC0, 0x5A};
+    constexpr float moveArrowLength = 32.f;      // from the center to the tip, in points
+    constexpr float moveArrowStroke = 0.6f;      // half the shaft's width
+    constexpr float moveArrowHeadLength = 6.f;
+    constexpr float moveArrowHeadWidth = 3.f;    // half the head's width
+    constexpr float moveCenterSize = 6.f;
+    constexpr float moveHandleReach = 3.5f;      // how far from a shaft a press still takes it
+
     constexpr float layerBarHeight = 16.f;
     constexpr float layerBarButton = 14.f;
     constexpr float layerBarLabelWidth = 22.f;
@@ -131,6 +147,18 @@ namespace carbon::theme {
     constexpr float hsvFieldWidth = 17.f;
     constexpr float disabledColorOpacity = 0.3f; // a greyed-out box or track
     constexpr ccColor3B colorSliderKnob{0xF2, 0xF2, 0xF2};
+    // Common Colors, inside the Colors section: rows of swatches that fill the panel's width.
+    constexpr std::size_t commonColorCount = 10;
+    constexpr std::size_t commonColorsPerRow = 5;
+    constexpr float commonColorsGap = 4.f;       // above the Common Colors row
+    constexpr float blendingMarkSize = 3.5f;     // the corner a blending color's box has
+    constexpr float blendingMarkOpacity = 0.85f;
+    constexpr float disclosureIconSize = 5.f;    // the chevron of a row that opens and closes
+
+    // The Transform section.
+    constexpr float lockButtonSize = 8.f;        // the scale lock, between Scale X and Scale Y
+    constexpr float lockIconSize = 5.5f;
+    constexpr float lockBracketGap = 2.5f;       // between the lock's bracket and the fields
 
     // Dragging a number in the panel changes it by one per this many points, ten with Shift.
     constexpr float scrubPointsPerStep = 3.f;

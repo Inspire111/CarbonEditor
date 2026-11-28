@@ -5,6 +5,7 @@
 #include "input/HitTest.hpp"
 #include "ui/ContextMenu.hpp"
 #include "ui/LassoOverlay.hpp"
+#include "ui/TopBar.hpp"
 #include "ui/drawer/Drawer.hpp"
 #include "ui/panel/Panel.hpp"
 
@@ -30,6 +31,9 @@ namespace {
     constexpr float kMinPaintStep = 1.f;  // in level units
     constexpr int kMaxPaintSteps = 256;
 
+    // A dragged panel number's cursor jumps across the window within this many pixels of its edge.
+    constexpr LONG kWrapMargin = 2;
+
     // How much Up and Down change a panel field's value, and with Shift held.
     constexpr int kFieldStep = 1;
     constexpr int kFieldShiftStep = 10;
@@ -50,8 +54,10 @@ namespace {
 }
 
 carbon::InputRouter::InputRouter(
-    EditorBridge& bridge, HitTest const& hitTest, LassoOverlay* lasso, ContextMenu* menu, Drawer* drawer, Panel* panel
-) : m_bridge(bridge), m_hitTest(hitTest), m_lasso(lasso), m_menu(menu), m_drawer(drawer), m_panel(panel) {
+    EditorBridge& bridge, CarbonEditor& editor, HitTest const& hitTest, LassoOverlay* lasso, MoveControl* moveControl,
+    ContextMenu* menu, Drawer* drawer, Panel* panel, TopBar* topBar
+) : m_bridge(bridge), m_editor(editor), m_hitTest(hitTest), m_lasso(lasso), m_moveControl(moveControl),
+    m_menu(menu), m_drawer(drawer), m_panel(panel), m_topBar(topBar) {
     using namespace alpha::editor_touch;
 
     m_listeners.push_back(TouchBegin().listen([this](TouchAction& ret, Touch* touch) {
@@ -104,6 +110,19 @@ carbon::InputRouter::InputRouter(
     this->bindKeybind("save-and-play", false, [this](Keybind const&) {
         return this->onSaveAndPlay();
     });
+    // Keys 1 to 4 by default. "toggle-warp" keeps its first name, so a key set for it stays.
+    this->bindKeybind("toggle-move", false, [this](Keybind const&) {
+        return this->onToggleControl(EditorControl::Move);
+    });
+    this->bindKeybind("toggle-warp", false, [this](Keybind const&) {
+        return this->onToggleControl(EditorControl::Warp);
+    });
+    this->bindKeybind("toggle-rotate", false, [this](Keybind const&) {
+        return this->onToggleControl(EditorControl::Rotate);
+    });
+    this->bindKeybind("toggle-scale", false, [this](Keybind const&) {
+        return this->onToggleControl(EditorControl::Scale);
+    });
     this->bindKeybind("previous-layer", true, [this](Keybind const&) {
         return this->onLayerKey(false);
     });
@@ -142,16 +161,23 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
 
     // Carbon's buttons and drawer cells take their own clicks through their menus. A press on a
     // panel number drags it, or starts typing in it when released where it was, and a press on a
-    // color slider sets it there and drags it. A click anywhere else on Carbon's UI (the rail's
-    // background, say) does nothing, in every state.
+    // color slider sets it there and drags it. A Common Colors box sets its color when released on
+    // it. A click anywhere else on Carbon's UI (the rail's background, say) does nothing, in every
+    // state.
     if (m_hitTest.isMouseOverCarbonUI()) {
         if (button == MouseButton::Left) {
             this->resetLeft();
             auto mouse = geode::cocos::getMousePos();
             bool playtesting = m_bridge.isPlaytesting();
-            auto slider = playtesting ? std::nullopt : m_panel->sliderAt(mouse);
-            auto field = playtesting || slider ? std::nullopt : m_panel->fieldAt(mouse);
-            if (slider) {
+            auto swatch = playtesting ? std::nullopt : m_panel->commonColorAt(mouse);
+            auto slider = playtesting || swatch ? std::nullopt : m_panel->sliderAt(mouse);
+            auto field = playtesting || swatch || slider ? std::nullopt : m_panel->fieldAt(mouse);
+            if (swatch) {
+                m_gesture = Gesture::SwatchPress;
+                m_swatch = *swatch;
+                m_panel->pressCommonColor(*swatch);
+            }
+            else if (slider) {
                 m_gesture = m_panel->beginSlider(*slider, mouse.x) ? Gesture::SliderDrag : Gesture::OverUI;
             }
             else if (field) {
@@ -187,9 +213,21 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
             return ListenerResult::Stop;
         }
         case MouseButton::Left: {
+            // A press on the move control's handles drags the selection, as vanilla's controls
+            // take their presses, also while an object is armed.
+            bool armed = m_bridge.armedObjectID() != 0;
+            if (armed || m_bridge.isEditMode()) {
+                if (auto handle = m_moveControl->handleAt(geode::cocos::getMousePos())) {
+                    this->resetLeft();
+                    ret = TouchAction::Swallow;
+                    this->beginMoveDrag(*handle);
+                    return ListenerResult::Stop;
+                }
+            }
+
             // With an object armed, every press places it, on objects too (PLAN.md, spec table),
             // except the second press of a double-click on an object.
-            if (m_bridge.armedObjectID() != 0) {
+            if (armed) {
                 this->resetLeft();
                 ret = TouchAction::Swallow;
                 if (m_bridge.beginTouchControls(touch->getOriginalTouch())) {
@@ -295,11 +333,23 @@ bool carbon::InputRouter::onTouchMoved(Touch* touch) {
 
         case Gesture::FieldDrag:
             m_panel->dragTo(geode::cocos::getMousePos().x - m_fieldStartX, shiftHeld());
+            this->wrapFieldDragCursor();
             return ListenerResult::Stop;
 
         case Gesture::SliderDrag:
             m_panel->dragSlider(geode::cocos::getMousePos().x);
             return ListenerResult::Stop;
+
+        case Gesture::MoveDrag:
+            this->moveDragTo(geode::cocos::getMousePos());
+            return ListenerResult::Stop;
+
+        case Gesture::SwatchPress: {
+            // The box looks pressed only while the mouse is still on it.
+            bool over = m_panel->commonColorAt(geode::cocos::getMousePos()) == m_swatch;
+            m_panel->pressCommonColor(over ? std::optional<std::size_t>(m_swatch) : std::nullopt);
+            return ListenerResult::Stop;
+        }
 
         case Gesture::ArmedDoubleClick:
             // Moving away makes it no double-click, and nothing else either.
@@ -369,6 +419,24 @@ bool carbon::InputRouter::onTouchEnded(Touch* touch) {
             m_gesture = Gesture::None;
             m_panel->endDrag();
             return ListenerResult::Stop;
+
+        case Gesture::MoveDrag:
+            // The whole drag is one undo step.
+            m_gesture = Gesture::None;
+            m_moveControl->setDragged(std::nullopt);
+            m_bridge.endTransformDrag();
+            return ListenerResult::Stop;
+
+        case Gesture::SwatchPress: {
+            // Released on the box it was pressed on: its color goes on the Base, or with Shift held
+            // on the Detail.
+            m_gesture = Gesture::None;
+            m_panel->pressCommonColor(std::nullopt);
+            if (m_panel->commonColorAt(geode::cocos::getMousePos()) == m_swatch) {
+                m_panel->applyCommonColor(m_swatch, shiftHeld());
+            }
+            return ListenerResult::Stop;
+        }
 
         case Gesture::ObjectDrag:
         case Gesture::OverUI:
@@ -441,16 +509,23 @@ void carbon::InputRouter::onMouseMoved() {
         m_menu->hover(mouse);
         m_drawer->clearHover();
         m_panel->clearHover();
+        m_topBar->clearHover();
+        m_moveControl->setHovered(std::nullopt);
         return;
     }
     // Behind a popup, nothing of Carbon's lights up.
     if (m_bridge.isFrontmost()) {
         m_drawer->hover(mouse);
         m_panel->hover(mouse);
+        m_topBar->hover(mouse);
+        bool onCanvas = !m_hitTest.isMouseOverCarbonUI();
+        m_moveControl->setHovered(onCanvas ? m_moveControl->handleAt(mouse) : std::nullopt);
     }
     else {
         m_drawer->clearHover();
         m_panel->clearHover();
+        m_topBar->clearHover();
+        m_moveControl->setHovered(std::nullopt);
     }
 }
 
@@ -568,6 +643,34 @@ bool carbon::InputRouter::onSaveAndPlay() {
     if (!this->editorHasKeyboard() || m_bridge.isPlaytesting()) return false;
     m_bridge.saveAndPlay();
     return true;
+}
+
+bool carbon::InputRouter::onToggleControl(EditorControl control) {
+    // The key is the editor's whenever it has the keyboard, so GD's own action for it never runs
+    // there, also with nothing selected (then nothing happens).
+    if (!this->editorHasKeyboard() || m_bridge.isPlaytesting()) return false;
+    m_editor.toggleControl(control);
+    return true;
+}
+
+void carbon::InputRouter::beginMoveDrag(MoveControl::Handle handle) {
+    m_gesture = Gesture::MoveDrag;
+    m_moveHandle = handle;
+    m_moveStartWorld = m_bridge.screenToWorld(geode::cocos::getMousePos());
+    m_moveControl->setDragged(handle);
+    m_bridge.beginTransformDrag();
+}
+
+void carbon::InputRouter::moveDragTo(CCPoint screenPoint) {
+    // Along the handle's axis, or anywhere for the square. With Shift, by whole grid cells.
+    auto offset = m_bridge.screenToWorld(screenPoint) - m_moveStartWorld;
+    if (m_moveHandle == MoveControl::Handle::X) offset.y = 0.f;
+    if (m_moveHandle == MoveControl::Handle::Y) offset.x = 0.f;
+    float cell = m_bridge.gridSize();
+    if (shiftHeld() && cell > 0.f) {
+        offset = CCPoint{std::round(offset.x / cell) * cell, std::round(offset.y / cell) * cell};
+    }
+    m_bridge.dragMove(offset);
 }
 
 bool carbon::InputRouter::onLayerKey(bool next) {
@@ -745,9 +848,42 @@ void carbon::InputRouter::paintTo(CCPoint touchPoint) {
     }
 }
 
+void carbon::InputRouter::wrapFieldDragCursor() {
+    // The game's window is the foreground one while its button is held.
+    HWND window = GetForegroundWindow();
+    DWORD process = 0;
+    if (!window || !GetWindowThreadProcessId(window, &process) || process != GetCurrentProcessId()) return;
+    RECT client;
+    POINT cursor;
+    if (!GetClientRect(window, &client) || !GetCursorPos(&cursor)) return;
+    POINT left{client.left, client.top};
+    POINT right{client.right, client.bottom};
+    ClientToScreen(window, &left);
+    ClientToScreen(window, &right);
+    LONG width = right.x - left.x;
+    if (width <= 4 * kWrapMargin) return;
+
+    // At one edge (or past it, in a window), the cursor jumps to just inside the other one.
+    LONG target = 0;
+    if (cursor.x >= right.x - kWrapMargin) target = left.x + kWrapMargin + 1;
+    else if (cursor.x < left.x + kWrapMargin) target = right.x - kWrapMargin - 2;
+    else return;
+    if (!SetCursorPos(target, cursor.y)) return;
+
+    // The drag measures from where it began. Moving that point by the jump keeps the value going;
+    // the next mouse move reports the cursor where it landed.
+    float pointsPerPixel = CCDirector::get()->getWinSize().width / static_cast<float>(width);
+    m_fieldStartX += static_cast<float>(target - cursor.x) * pointsPerPixel;
+}
+
 void carbon::InputRouter::resetLeft() {
     if (m_gesture == Gesture::Lasso) m_lasso->hide();
     if (m_gesture == Gesture::Paint) m_bridge.endStroke();
     if (m_gesture == Gesture::FieldDrag || m_gesture == Gesture::SliderDrag) m_panel->endDrag();
+    if (m_gesture == Gesture::SwatchPress) m_panel->pressCommonColor(std::nullopt);
+    if (m_gesture == Gesture::MoveDrag) {
+        m_moveControl->setDragged(std::nullopt);
+        m_bridge.endTransformDrag();
+    }
     m_gesture = Gesture::None;
 }

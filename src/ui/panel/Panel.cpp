@@ -1,21 +1,27 @@
 #include "ui/panel/Panel.hpp"
 
 #include "core/Theme.hpp"
+#include "data/Preferences.hpp"
+#include "ui/Icons.hpp"
 #include "ui/panel/GroupChip.hpp"
 #include "ui/widgets/CheckBox.hpp"
 #include "ui/widgets/ColorSlider.hpp"
 #include "ui/widgets/ColorSwatch.hpp"
+#include "ui/widgets/Disclosure.hpp"
+#include "ui/widgets/IconButton.hpp"
 #include "ui/widgets/NumberField.hpp"
 #include "ui/widgets/TextButton.hpp"
 #include "ui/widgets/Tooltip.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <iterator>
 
 using namespace geode::prelude;
 
 using EditorPopup = carbon::EditorBridge::Popup;
+using TransformValue = carbon::EditorBridge::TransformValue;
 
 namespace {
     constexpr char const* kMixed = "—";  // em dash: the selected objects differ
@@ -82,6 +88,109 @@ namespace {
             case 1014: return "MG2";
             default: return std::to_string(channel);
         }
+    }
+
+    // The same channels by their full names, for Common Colors' tooltips.
+    std::string channelLongName(int channel) {
+        switch (channel) {
+            case 1000: return "Background";
+            case 1001: return "Ground";
+            case 1002: return "Line";
+            case 1003: return "3D Line";
+            case 1004: return "Object";
+            case 1005: return "Player Color 1";
+            case 1006: return "Player Color 2";
+            case 1007: return "Light Background";
+            case 1009: return "Ground 2";
+            case 1010: return "Black";
+            case 1011: return "White";
+            case 1012: return "Lighter";
+            case 1013: return "Middleground";
+            case 1014: return "Middleground 2";
+            default: return fmt::format("Channel {}", channel);
+        }
+    }
+
+    // A Common Colors box's tooltip title.
+    std::string commonColorTitle(carbon::ColorState const& state, bool unifiedList) {
+        namespace unified = carbon::unified;
+        if (unifiedList) {
+            switch (state.channel) {
+                case unified::kRed:
+                case unified::kRedBlending:
+                    return "Red";
+                case unified::kBlack:
+                case unified::kBlackBlending:
+                    return "Black";
+                default: break;
+            }
+        }
+        return channelLongName(state.channel);
+    }
+
+    // The HSV of a Common Colors box, or "" for none.
+    std::string commonColorHSV(carbon::ColorState const& state, bool unifiedList) {
+        namespace unified = carbon::unified;
+        if (unifiedList) {
+            if (state.channel != unified::kRed && state.channel != unified::kRedBlending) return "";
+            auto sliders = unified::slidersOf(state);
+            if (sliders == unified::Sliders{}) return "";
+            return fmt::format(
+                "Hue {}, saturation {:.2f}, brightness {:.2f}", sliders.hue, sliders.saturation / 100.0, sliders.brightness / 100.0
+            );
+        }
+        if (!state.hasHSV()) return "";
+        // An absolute value adds to the channel's, so it shows its sign.
+        auto part = [](float value, bool absolute) {
+            return absolute ? fmt::format("{:+.2f}", value) : fmt::format("{:.2f}", value);
+        };
+        return fmt::format(
+            "Hue {:.0f}, saturation {}, brightness {}",
+            state.hue, part(state.saturation, state.absoluteSaturation), part(state.brightness, state.absoluteBrightness)
+        );
+    }
+
+    // The transform value a field edits, if it is one of Transform's.
+    std::optional<TransformValue> transformValue(carbon::Panel::Field field) {
+        using Field = carbon::Panel::Field;
+        switch (field) {
+            case Field::PositionX: return TransformValue::X;
+            case Field::PositionY: return TransformValue::Y;
+            case Field::Rotation: return TransformValue::Rotation;
+            case Field::ScaleX: return TransformValue::ScaleX;
+            case Field::ScaleY: return TransformValue::ScaleY;
+            default: return std::nullopt;
+        }
+    }
+
+    bool isScale(TransformValue value) {
+        return value == TransformValue::ScaleX || value == TransformValue::ScaleY;
+    }
+
+    // Positions and rotations to hundredths; scales to thousandths, as GD rounds them.
+    int transformDecimals(TransformValue value) {
+        return isScale(value) ? 3 : 2;
+    }
+
+    int unitsPerWhole(int decimals) {
+        int units = 1;
+        for (int i = 0; i < decimals; ++i) units *= 10;
+        return units;
+    }
+
+    // What one step of a drag changes a field by, in the field's own units: a level unit, a degree,
+    // or a hundredth of a scale. The other fields step by their smallest unit.
+    int dragStep(carbon::Panel::Field field) {
+        auto value = transformValue(field);
+        if (!value) return 1;
+        return isScale(*value) ? 10 : 100;
+    }
+
+    // A rotation in hundredths of a degree, from -180 (left out) to 180.
+    int normalizedRotation(int hundredths) {
+        int wrapped = (hundredths + 18000) % 36000;
+        if (wrapped <= 0) wrapped += 36000;
+        return wrapped - 18000;
     }
 
     std::string colorText(carbon::SelectionSummary::Color const& color) {
@@ -199,6 +308,11 @@ namespace {
             case Field::EnterChannel: return ObjectValue::EnterChannel;
             case Field::Material: return ObjectValue::Material;
             case Field::ControlID: return ObjectValue::ControlID;
+            case Field::PositionX:
+            case Field::PositionY:
+            case Field::Rotation:
+            case Field::ScaleX:
+            case Field::ScaleY:
             case Field::AddGroup:
             case Field::GroupIDOffset:
             case Field::BaseHue:
@@ -215,6 +329,24 @@ namespace {
     carbon::EditorBridge::Range fieldRange(carbon::Panel::Field field) {
         using Field = carbon::Panel::Field;
         if (auto value = objectValue(field)) return carbon::EditorBridge::range(*value);
+        if (auto transform = transformValue(field)) {
+            switch (*transform) {
+                // Vanilla keeps objects from -3000 to 240000 across and below 30090 up
+                // (EditorUI::moveObject); a typed center beyond that stops the objects at the edge.
+                case TransformValue::X:
+                case TransformValue::Y:
+                    return {-300000, 24000000};
+                // Typed rotations past a half turn wrap around.
+                case TransformValue::Rotation:
+                    return {-36000, 36000};
+                case TransformValue::ScaleX:
+                case TransformValue::ScaleY:
+                    return {
+                        static_cast<int>(std::lround(carbon::EditorBridge::kMinScale * 1000.0)),
+                        static_cast<int>(std::lround(carbon::EditorBridge::kMaxScale * 1000.0)),
+                    };
+            }
+        }
         if (auto hsv = hsvField(field)) {
             auto [min, max] = carbon::unified::range(hsv->slider);
             return {min, max};
@@ -253,6 +385,32 @@ namespace {
     }
 }
 
+namespace carbon {
+    // The panel's menu. Its contents scroll past the panel's top, under the top bar, so it takes
+    // only presses on the panel: a button scrolled under the top bar can't be clicked there.
+    class PanelMenu : public CCMenu {
+    public:
+        static PanelMenu* create(Panel* panel) {
+            auto ret = new PanelMenu();
+            ret->m_panel = panel;
+            if (ret->init()) {
+                ret->autorelease();
+                return ret;
+            }
+            delete ret;
+            return nullptr;
+        }
+
+        bool ccTouchBegan(CCTouch* touch, CCEvent* event) override {
+            if (!m_panel->contains(touch->getLocation())) return false;
+            return CCMenu::ccTouchBegan(touch, event);
+        }
+
+    private:
+        Panel* m_panel = nullptr;  // owns this menu's parent
+    };
+}
+
 carbon::Panel::Panel(EditorBridge& bridge, UnifiedColors& unified) : m_bridge(bridge), m_unified(unified) {}
 
 carbon::Panel* carbon::Panel::create(EditorBridge& bridge, UnifiedColors& unified) {
@@ -287,8 +445,8 @@ bool carbon::Panel::init() {
     return true;
 }
 
-void carbon::Panel::layout(CCSize screen) {
-    m_size = CCSize{theme::panelWidth, screen.height};
+void carbon::Panel::layout(CCSize screen, float top) {
+    m_size = CCSize{theme::panelWidth, std::max(0.f, screen.height - top)};
     m_screenWidth = screen.width;
     this->setContentSize(m_size);
     this->applySlide();
@@ -326,7 +484,7 @@ void carbon::Panel::setOpen(bool open) {
     if (!open) {
         // What was being typed for the old selection goes, confirming nothing.
         for (auto const& [field, widget] : m_fields) widget->discard();
-        m_tooltipChip = nullptr;
+        m_tooltipTarget = {};
         m_tooltip->hide();
     }
     if (this->isShown()) this->setVisible(true);
@@ -339,7 +497,7 @@ void carbon::Panel::setAway(bool away) {
     m_away = away;
     if (away) {
         this->cancelEdit();
-        m_tooltipChip = nullptr;
+        m_tooltipTarget = {};
         m_tooltip->hide();
     }
     if (this->isShown()) this->setVisible(true);
@@ -364,8 +522,12 @@ void carbon::Panel::refresh(float dt) {
     bool poll = !this->isEditing() && m_pollTimer >= kPollInterval && m_summary.count <= kPollLimit;
     if (!this->isDragging() && (m_dirty || newSelection || poll)) {
         m_pollTimer = 0.f;
-        // A new selection starts over: nothing typed for the last one carries over.
-        if (newSelection) m_refocus.reset();
+        // A new selection starts over: nothing typed for the last one carries over, and Common
+        // Colors reads the level again.
+        if (newSelection) {
+            m_refocus.reset();
+            m_commonColorsStale = true;
+        }
         auto summary = summarize(m_bridge);
         summary.unified = m_unified.state();
         if (summary.count == 0) {
@@ -398,7 +560,7 @@ void carbon::Panel::refresh(float dt) {
         this->applyScroll();
     }
 
-    if (m_tooltipChip && !m_tooltip->isVisible()) {
+    if (!m_tooltipTarget.empty() && !m_tooltip->isVisible()) {
         m_tooltipTimer += dt;
         if (m_tooltipTimer >= theme::tooltipDelay) this->showTooltip();
     }
@@ -428,7 +590,10 @@ void carbon::Panel::rebuild(bool keepFocus, SelectionSummary summary) {
     m_swatches.clear();
     m_colorRows.clear();
     m_colorViews = {};
-    m_tooltipChip = nullptr;
+    m_disclosures.clear();
+    m_commonSwatches.clear();
+    m_pressedCommonColor.reset();
+    m_tooltipTarget = {};
     m_tooltip->hide();
 
     m_summary = std::move(summary);
@@ -437,7 +602,7 @@ void carbon::Panel::rebuild(bool keepFocus, SelectionSummary summary) {
 
     m_content = CCNode::create();
     this->addChild(m_content);
-    m_menu = CCMenu::create();
+    m_menu = PanelMenu::create(this);
     m_menu->ignoreAnchorPointForPosition(false);
     m_menu->setAnchorPoint({0.f, 0.f});
     m_menu->setPosition({0.f, 0.f});
@@ -449,6 +614,7 @@ void carbon::Panel::rebuild(bool keepFocus, SelectionSummary summary) {
     m_groupsTop = m_groupsBottom = 0.f;
     // Always in this order, for a selection: with none the panel is away. Double-clicking an object
     // opens what it has of its own.
+    this->addTransformSection();
     this->addGroupsSection();
     if (m_summary.base.changeable > 0 || m_summary.detail.changeable > 0) this->addColorsSection();
     this->addLayersSection();
@@ -465,6 +631,83 @@ void carbon::Panel::rebuild(bool keepFocus, SelectionSummary summary) {
     if (refocus) {
         if (auto widget = this->findField(*refocus)) widget->startEditing();
     }
+}
+
+void carbon::Panel::addTransformSection() {
+    this->addSection("Transform");
+    auto const& transform = m_summary.transform;
+    auto row = [this](char const* label, Field field, std::optional<int> value) {
+        auto range = fieldRange(field);
+        this->addFieldRow(label, field, value, range.min, range.max, transformDecimals(*transformValue(field)), true);
+    };
+    // A row's middle, before it is added.
+    auto nextMiddle = [this] {
+        return m_cursor - theme::panelRowGap / 2.f - theme::panelRowHeight / 2.f;
+    };
+
+    // X and Y are the selection's center; Rotation and Scale every object's own.
+    row("X", Field::PositionX, transform.x);
+    row("Y", Field::PositionY, transform.y);
+    row("Rotation", Field::Rotation, transform.rotation);
+    float scaleXMiddle = nextMiddle();
+    row("Scale X", Field::ScaleX, transform.scaleX);
+    float scaleYMiddle = nextMiddle();
+    row("Scale Y", Field::ScaleY, transform.scaleY);
+    this->addScaleLock(scaleXMiddle, scaleYMiddle);
+
+    // With several objects, what Rotation and Scale turn and scale them around.
+    if (m_summary.count < 2) return;
+    bool each = preferences::pivotEach();
+    m_cursor -= theme::panelRowGap / 2.f;
+    float top = m_cursor;
+    auto label = this->makeLabel("Pivot", theme::bodyText, theme::textPrimary);
+    label->setAnchorPoint({0.f, 0.5f});
+    label->setPosition({0.f, top - theme::panelButtonHeight / 2.f});
+    auto center = this->makeButton("Center", [this] { this->setPivotEach(false); });
+    auto eachButton = this->makeButton("Each", [this] { this->setPivotEach(true); });
+    float width = std::max(center->naturalWidth(), eachButton->naturalWidth());
+    center->setWidth(width);
+    eachButton->setWidth(width);
+    center->setActive(!each);
+    eachButton->setActive(each);
+    eachButton->setPosition({kContentWidth - width, top - theme::panelButtonHeight});
+    center->setPosition({kContentWidth - 2 * width - theme::panelButtonGap, top - theme::panelButtonHeight});
+    m_cursor = top - theme::panelButtonHeight - theme::panelRowGap / 2.f;
+}
+
+void carbon::Panel::addScaleLock(float topMiddle, float bottomMiddle) {
+    bool locked = preferences::scaleLocked();
+    float fieldLeft = kContentWidth - theme::panelFieldWidth;
+    float x = fieldLeft - theme::lockBracketGap - theme::lockButtonSize / 2.f;
+    float middle = (topMiddle + bottomMiddle) / 2.f;
+
+    if (locked) {
+        // A bracket from one field to the other, broken where the padlock sits.
+        auto color = toColor4B(theme::textDisabled);
+        float gapTop = middle + theme::lockButtonSize / 2.f;
+        float gapBottom = middle - theme::lockButtonSize / 2.f;
+        auto addLine = [this, color](float left, float bottom, float width, float height) {
+            if (width <= 0.f || height <= 0.f) return;
+            auto line = CCLayerColor::create(color, width, height);
+            line->setPosition({left, bottom});
+            m_content->addChild(line);
+        };
+        float lineX = x - theme::dividerWidth / 2.f;
+        addLine(lineX, gapTop, theme::dividerWidth, topMiddle - gapTop);
+        addLine(lineX, bottomMiddle, theme::dividerWidth, gapBottom - bottomMiddle);
+        for (float y : {topMiddle, bottomMiddle}) {
+            addLine(lineX, y - theme::dividerWidth / 2.f, fieldLeft - lineX, theme::dividerWidth);
+        }
+    }
+
+    auto button = IconButton::create(locked ? Icon::Lock : Icon::Unlock, theme::lockButtonSize, [this] {
+        this->toggleScaleLock();
+    });
+    button->setIconSize(theme::lockIconSize);
+    button->setActive(locked);
+    button->setEnabled(!m_summary.playtesting);
+    button->setPosition({x, middle});
+    m_menu->addChild(button);
 }
 
 void carbon::Panel::addGroupsSection() {
@@ -520,36 +763,81 @@ void carbon::Panel::addColorsSection() {
     switch (m_summary.unified) {
         case UnifiedColors::State::Off:
             this->addDefaultColors();
-            return;
+            break;
         case UnifiedColors::State::NeedsSetup:
             this->addDefaultColors();
             this->addHint("This level already uses color channels 1 to 4, so Unified Colors is off for it.");
             this->addButtonRow({this->makeButton("Set up unified colors", [this] { this->confirmColorSetup(); })});
-            return;
-        case UnifiedColors::State::Active:
             break;
+        case UnifiedColors::State::Active: {
+            // A color on any other channel can't be shown this way: vanilla's popups still edit it.
+            // Common Colors below can still put it on a unified color.
+            if (m_summary.otherColors > 0) {
+                auto what = m_summary.count == 1
+                    ? std::string("this object uses another color channel")
+                    : fmt::format("{} of the selected objects use other color channels", m_summary.otherColors);
+                this->addHint(fmt::format(
+                    "Not compatible with Unified Colors: {}. To go back to the default colors, turn off Use unified colors in Carbon's settings.",
+                    what
+                ));
+                this->addColorPopupButtons();
+                break;
+            }
+            bool first = true;
+            for (auto part : {ColorPart::Base, ColorPart::Detail}) {
+                if (m_summary.color(part).changeable == 0) continue;
+                if (!first) m_cursor -= theme::colorPartGap;
+                first = false;
+                this->addColorPart(part);
+            }
+            break;
+        }
     }
+    this->addCommonColors();
+}
 
-    // A color on any other channel can't be shown this way: vanilla's popups still edit it.
-    if (m_summary.otherColors > 0) {
-        auto what = m_summary.count == 1
-            ? std::string("this object uses another color channel")
-            : fmt::format("{} of the selected objects use other color channels", m_summary.otherColors);
-        this->addHint(fmt::format(
-            "Not compatible with Unified Colors: {}. To go back to the default colors, turn off Use unified colors in Carbon's settings.",
-            what
-        ));
-        this->addColorPopupButtons();
+void carbon::Panel::addCommonColors() {
+    m_cursor -= theme::commonColorsGap;
+    auto header = Disclosure::create("Common Colors", kContentWidth, [this] { this->toggleCommonColors(); });
+    header->setOpen(m_commonColorsOpen);
+    header->setPosition({0.f, m_cursor - theme::panelRowHeight});
+    m_menu->addChild(header);
+    m_disclosures.push_back(header);
+    m_cursor -= theme::panelRowHeight;
+    if (!m_commonColorsOpen) return;
+
+    // Read again only when it might have changed for the player: not after a click on one of them.
+    bool unifiedList = m_summary.unified == UnifiedColors::State::Active;
+    if (m_commonColorsStale || m_commonColorsUnified != unifiedList) {
+        m_commonColors = findCommonColors(m_bridge, unifiedList, theme::commonColorCount);
+        m_commonColorsUnified = unifiedList;
+        m_commonColorsStale = false;
+    }
+    if (m_commonColors.empty()) {
+        this->addHint(unifiedList
+            ? "No object in this level has a color yet."
+            : "No object in this level has picked a color channel yet.");
         return;
     }
 
-    bool first = true;
-    for (auto part : {ColorPart::Base, ColorPart::Detail}) {
-        if (m_summary.color(part).changeable == 0) continue;
-        if (!first) m_cursor -= theme::colorPartGap;
-        first = false;
-        this->addColorPart(part);
+    // Rows of boxes across the panel. They sit outside the menu: InputRouter presses them, since a
+    // Shift-click sets the Detail.
+    constexpr auto perRow = theme::commonColorsPerRow;
+    float width = (kContentWidth - static_cast<float>(perRow - 1) * theme::swatchGap) / static_cast<float>(perRow);
+    float top = m_cursor - theme::panelRowGap;
+    for (std::size_t i = 0; i < m_commonColors.size(); ++i) {
+        auto const& color = m_commonColors[i];
+        auto swatch = ColorSwatch::create(m_bridge.shownColor(color.state), nullptr, {width, theme::swatchHeight});
+        swatch->setBlending(color.blending);
+        swatch->setEnabled(!m_summary.playtesting);
+        auto row = static_cast<float>(i / perRow);
+        auto column = static_cast<float>(i % perRow);
+        swatch->setPosition({column * (width + theme::swatchGap), top - (row + 1.f) * theme::swatchHeight - row * theme::swatchGap});
+        m_content->addChild(swatch);
+        m_commonSwatches.push_back(swatch);
     }
+    auto rows = static_cast<float>((m_commonColors.size() + perRow - 1) / perRow);
+    m_cursor = top - rows * theme::swatchHeight - (rows - 1.f) * theme::swatchGap;
 }
 
 void carbon::Panel::addDefaultColors() {
@@ -802,7 +1090,7 @@ void carbon::Panel::addButtonRow(std::vector<TextButton*> const& buttons) {
     m_cursor = top - theme::panelButtonHeight;
 }
 
-carbon::NumberField* carbon::Panel::addFieldRow(std::string const& label, Field field, std::optional<int> value, int min, int max) {
+carbon::NumberField* carbon::Panel::addFieldRow(std::string const& label, Field field, std::optional<int> value, int min, int max, int decimals, bool trimZeros) {
     m_cursor -= theme::panelRowGap / 2.f;
     float middle = m_cursor - theme::panelRowHeight / 2.f;
     auto text = this->makeLabel(label, theme::bodyText, theme::textPrimary);
@@ -810,7 +1098,7 @@ carbon::NumberField* carbon::Panel::addFieldRow(std::string const& label, Field 
     text->setPosition({0.f, middle});
     fitText(text, label, kContentWidth - theme::panelFieldWidth - kLabelGap);
 
-    auto widget = this->makeField(field, value, min, max, theme::panelFieldWidth, kMixed, true);
+    auto widget = this->makeField(field, value, min, max, theme::panelFieldWidth, kMixed, true, decimals, trimZeros);
     widget->setPosition({kContentWidth - theme::panelFieldWidth, middle - theme::panelFieldHeight / 2.f});
     m_cursor -= theme::panelRowHeight + theme::panelRowGap / 2.f;
     return widget;
@@ -888,7 +1176,7 @@ carbon::ColorSwatch* carbon::Panel::makeSwatch(ccColor3B fill, std::function<voi
     return swatch;
 }
 
-carbon::NumberField* carbon::Panel::makeField(Field field, std::optional<int> value, int min, int max, float width, std::string placeholder, bool confirmOnBlur, int decimals) {
+carbon::NumberField* carbon::Panel::makeField(Field field, std::optional<int> value, int min, int max, float width, std::string placeholder, bool confirmOnBlur, int decimals, bool trimZeros) {
     NumberField::Options options;
     options.width = width;
     options.min = min;
@@ -896,6 +1184,7 @@ carbon::NumberField* carbon::Panel::makeField(Field field, std::optional<int> va
     options.placeholder = std::move(placeholder);
     options.confirmOnBlur = confirmOnBlur;
     options.decimals = decimals;
+    options.trimZeros = trimZeros;
     auto widget = NumberField::create(std::move(options), [this, field](int typed) {
         this->onFieldConfirmed(field, typed);
     });
@@ -924,6 +1213,10 @@ void carbon::Panel::onFieldConfirmed(Field field, int value) {
     if (!this->selectionUnchanged()) return;
     if (auto objectField = objectValue(field)) {
         m_bridge.setValue(m_bridge.selection(), *objectField, value);
+    }
+    else if (auto transform = transformValue(field)) {
+        double whole = static_cast<double>(value) / unitsPerWhole(transformDecimals(*transform));
+        m_bridge.setTransform(*transform, whole, this->transformOptions());
     }
     else if (auto hsv = hsvField(field)) {
         auto slider = hsv->slider;
@@ -1033,6 +1326,44 @@ void carbon::Panel::confirmColorSetup() {
     );
 }
 
+void carbon::Panel::toggleCommonColors() {
+    m_commonColorsOpen = !m_commonColorsOpen;
+    if (m_commonColorsOpen) m_commonColorsStale = true;
+    m_dirty = true;
+}
+
+carbon::EditorBridge::TransformOptions carbon::Panel::transformOptions() const {
+    EditorBridge::TransformOptions options;
+    options.pivot = preferences::pivotEach() ? EditorBridge::Pivot::Each : EditorBridge::Pivot::Center;
+    options.lockScale = preferences::scaleLocked();
+    return options;
+}
+
+void carbon::Panel::setPivotEach(bool each) {
+    preferences::setPivotEach(each);
+    m_dirty = true;
+}
+
+void carbon::Panel::toggleScaleLock() {
+    preferences::setScaleLocked(!preferences::scaleLocked());
+    m_dirty = true;
+}
+
+void carbon::Panel::previewLockedScale(Field dragged, int value) {
+    // Locked, the other scale keeps its ratio to this one. Its field can show the result when both
+    // scales are shared.
+    if (!preferences::scaleLocked()) return;
+    bool horizontal = dragged == Field::ScaleX;
+    auto const& transform = m_summary.transform;
+    auto start = horizontal ? transform.scaleX : transform.scaleY;
+    auto other = horizontal ? transform.scaleY : transform.scaleX;
+    auto widget = this->findField(horizontal ? Field::ScaleY : Field::ScaleX);
+    if (!start || !other || *start <= 0 || !widget) return;
+    auto range = fieldRange(Field::ScaleX);
+    auto shown = std::llround(static_cast<double>(*other) * value / *start);
+    widget->showText(widget->format(static_cast<int>(std::clamp<long long>(shown, range.min, range.max))));
+}
+
 void carbon::Panel::previewColor(ColorPart part, unified::Slider slider, std::optional<int> value) {
     auto& view = m_colorViews[colorIndex(part)];
     view.shared[sliderIndex(slider)] = value.has_value();
@@ -1083,20 +1414,40 @@ bool carbon::Panel::beginDrag(Field field) {
     // A field being typed in stops first, keeping what was typed.
     this->confirmEdit();
     if (objectValue(field) || hsvField(field)) m_bridge.beginDrag(m_bridge.selection());
+    else if (transformValue(field)) m_bridge.beginTransformDrag();
     m_drag = Drag{field, widget->value(), 0};
-    this->setTooltipChip(nullptr);
+    this->setTooltipTarget({});
     return true;
 }
 
 void carbon::Panel::dragTo(float distance, bool fast) {
     if (!m_drag) return;
     int steps = static_cast<int>(std::trunc(distance / theme::scrubPointsPerStep));
-    int offset = steps * (fast ? kFastDragStep : 1);
+    int offset = steps * dragStep(m_drag->field) * (fast ? kFastDragStep : 1);
     if (offset == m_drag->offset) return;
     m_drag->offset = offset;
 
     auto widget = this->findField(m_drag->field);
     auto range = fieldRange(m_drag->field);
+
+    if (auto transform = transformValue(m_drag->field)) {
+        double whole = static_cast<double>(offset) / unitsPerWhole(transformDecimals(*transform));
+        m_bridge.dragTransform(*transform, whole, this->transformOptions());
+        if (!widget) return;
+        // A shared value shows where it is now; values that differed show how far each moved.
+        if (!m_drag->start) {
+            widget->showText(widget->format(offset, true));
+            return;
+        }
+        int shown = *m_drag->start + offset;
+        if (*transform == TransformValue::Rotation) shown = normalizedRotation(shown);
+        if (isScale(*transform)) {
+            shown = std::clamp(shown, range.min, range.max);
+            this->previewLockedScale(m_drag->field, shown);
+        }
+        widget->showText(widget->format(shown));
+        return;
+    }
     if (m_drag->field == Field::GroupIDOffset) {
         int value = std::clamp(m_drag->start.value_or(0) + offset, range.min, range.max);
         m_bridge.setGroupIDOffset(value);
@@ -1134,6 +1485,7 @@ void carbon::Panel::endDrag() {
     }
     if (!m_drag) return;
     if (objectValue(m_drag->field) || hsvField(m_drag->field)) m_bridge.endDrag();
+    else if (transformValue(m_drag->field)) m_bridge.endTransformDrag();
     m_drag.reset();
     m_dirty = true;
 }
@@ -1154,7 +1506,7 @@ bool carbon::Panel::beginSlider(std::size_t slider, float screenX) {
     this->confirmEdit();
     m_bridge.beginDrag(m_bridge.selection());
     m_sliderDrag = SliderDrag{row.part, row.slider, row.widget, std::nullopt};
-    this->setTooltipChip(nullptr);
+    this->setTooltipTarget({});
     this->dragSlider(screenX);
     return true;
 }
@@ -1177,6 +1529,28 @@ void carbon::Panel::dragSlider(float screenX) {
     });
     if (auto field = this->findField(fieldFor(part, slider))) field->showText(field->format(value));
     this->previewColor(part, slider, value);
+}
+
+std::optional<std::size_t> carbon::Panel::commonColorAt(CCPoint screenPoint) {
+    if (!this->contains(screenPoint)) return std::nullopt;
+    for (std::size_t i = 0; i < m_commonSwatches.size(); ++i) {
+        if (screenRect(m_commonSwatches[i]).containsPoint(screenPoint)) return i;
+    }
+    return std::nullopt;
+}
+
+void carbon::Panel::pressCommonColor(std::optional<std::size_t> index) {
+    m_pressedCommonColor = index;
+    for (std::size_t i = 0; i < m_commonSwatches.size(); ++i) {
+        m_commonSwatches[i]->setPressed(index == i);
+    }
+}
+
+void carbon::Panel::applyCommonColor(std::size_t index, bool detail) {
+    if (index >= m_commonColors.size() || !this->selectionUnchanged()) return;
+    // One undo step for every selected object.
+    m_bridge.setColor(m_bridge.selection(), detail, m_commonColors[index].state);
+    m_dirty = true;
 }
 
 std::vector<carbon::ContextMenu::Item> carbon::Panel::menuItemsAt(CCPoint screenPoint) {
@@ -1238,7 +1612,9 @@ void carbon::Panel::applyScroll() {
     this->updateScrollbar();
     // The contents moved under a mouse that stayed still.
     if (m_hasHoverPoint) this->updateHover();
-    if (m_tooltip->isVisible() && m_tooltipChip) m_tooltip->showAt(screenRect(m_tooltipChip));
+    if (m_tooltip->isVisible()) {
+        if (auto rect = this->tooltipRect()) m_tooltip->showAt(*rect);
+    }
 }
 
 void carbon::Panel::updateScrollbar() {
@@ -1280,6 +1656,9 @@ void carbon::Panel::updateHover() {
     for (auto swatch : m_swatches) {
         swatch->setHovered(inside && swatch->boundingBox().containsPoint(local));
     }
+    for (auto disclosure : m_disclosures) {
+        disclosure->setHovered(inside && disclosure->boundingBox().containsPoint(local));
+    }
     for (auto const& row : m_colorRows) {
         row.widget->setHovered(inside && screenRect(row.widget).containsPoint(m_hoverPoint));
     }
@@ -1287,30 +1666,60 @@ void carbon::Panel::updateHover() {
         widget->setHovered(inside && screenRect(widget).containsPoint(m_hoverPoint));
     }
 
-    GroupChip* hovered = nullptr;
+    TooltipTarget target;
     for (auto chip : m_chips) {
         bool over = inside && chip->boundingBox().containsPoint(local);
         bool overCross = over && chip->crossRect().containsPoint(chip->convertToNodeSpace(m_hoverPoint));
         chip->setHover(over, overCross);
-        if (over) hovered = chip;
+        if (over) target.chip = chip;
     }
-    if (hovered != m_tooltipChip && !this->isDragging()) this->setTooltipChip(hovered);
+    for (std::size_t i = 0; i < m_commonSwatches.size(); ++i) {
+        bool over = inside && screenRect(m_commonSwatches[i]).containsPoint(m_hoverPoint);
+        m_commonSwatches[i]->setHovered(over);
+        if (over && !target.chip) target.commonColor = i;
+    }
+    if (target != m_tooltipTarget && !this->isDragging()) this->setTooltipTarget(target);
 }
 
-void carbon::Panel::setTooltipChip(GroupChip* chip) {
-    m_tooltipChip = chip;
+void carbon::Panel::setTooltipTarget(TooltipTarget target) {
+    m_tooltipTarget = target;
     m_tooltipTimer = 0.f;
-    if (!chip) {
+    if (target.empty()) {
         m_tooltip->hide();
         return;
     }
-    // Moving from one chip to the next shows the next tooltip at once.
+    // Moving from one chip or box to the next shows the next tooltip at once.
     if (m_tooltip->isVisible()) this->showTooltip();
 }
 
+std::optional<CCRect> carbon::Panel::tooltipRect() const {
+    if (m_tooltipTarget.chip) return screenRect(m_tooltipTarget.chip);
+    if (m_tooltipTarget.commonColor && *m_tooltipTarget.commonColor < m_commonSwatches.size()) {
+        return screenRect(m_commonSwatches[*m_tooltipTarget.commonColor]);
+    }
+    return std::nullopt;
+}
+
 void carbon::Panel::showTooltip() {
-    if (!m_tooltipChip) return;
-    int group = m_tooltipChip->group();
+    if (m_tooltipTarget.commonColor) {
+        auto index = *m_tooltipTarget.commonColor;
+        auto rect = this->tooltipRect();
+        if (index >= m_commonColors.size() || !rect) return;
+        auto const& color = m_commonColors[index];
+        std::vector<std::string> details;
+        auto hsv = commonColorHSV(color.state, m_commonColorsUnified);
+        if (!hsv.empty()) details.push_back(hsv);
+        if (color.blending) details.push_back("Blending");
+        details.push_back(fmt::format("Used {} {} in this level", color.uses, color.uses == 1 ? "time" : "times"));
+        details.push_back("Click to set it as the Base, Shift-click as the Detail");
+        m_tooltip->setText(commonColorTitle(color.state, m_commonColorsUnified), details);
+        m_tooltip->showAt(*rect);
+        return;
+    }
+
+    auto chip = m_tooltipTarget.chip;
+    if (!chip) return;
+    int group = chip->group();
     auto entry = std::find_if(m_summary.groups.begin(), m_summary.groups.end(), [group](auto const& candidate) {
         return candidate.id == group;
     });
@@ -1336,5 +1745,5 @@ void carbon::Panel::showTooltip() {
     details.push_back("Click the cross to remove the group");
 
     m_tooltip->setText(fmt::format("Group {}", group), details);
-    m_tooltip->showAt(screenRect(m_tooltipChip));
+    m_tooltip->showAt(screenRect(chip));
 }

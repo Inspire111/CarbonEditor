@@ -28,6 +28,7 @@ bool carbon::IconButton::init(Icon icon, float size, std::function<void()> onCli
 
     m_icon = icon;
     m_size = size;
+    m_iconSize = theme::iconSize;
     m_activeColor = theme::accent;
     m_onClick = std::move(onClick);
 
@@ -61,12 +62,18 @@ void carbon::IconButton::redraw() {
 
     auto color = !m_bEnabled ? theme::textDisabled : m_active ? m_activeColor : theme::textPrimary;
     if (pulse > 0.f) color = mix(color, theme::accent, pulse);
-    drawIcon(m_drawing, m_icon, {m_size / 2.f, m_size / 2.f}, theme::iconSize, theme::toColor4F(color));
+    drawIcon(m_drawing, m_icon, {m_size / 2.f, m_size / 2.f}, m_iconSize, theme::toColor4F(color));
 }
 
 void carbon::IconButton::setIcon(Icon icon) {
     if (m_icon == icon) return;
     m_icon = icon;
+    this->redraw();
+}
+
+void carbon::IconButton::setIconSize(float size) {
+    if (m_iconSize == size) return;
+    m_iconSize = size;
     this->redraw();
 }
 

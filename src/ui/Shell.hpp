@@ -9,14 +9,14 @@ namespace carbon {
     class ContextMenu;
     class Drawer;
     class EditorBridge;
-    class LayerBar;
     class LeftRail;
     class Panel;
+    class TopBar;
 
     // Carbon's screen layout. It hides vanilla's editor UI by moving it into one invisible
     // container (nothing is deleted, and vanilla keeps its pointers), and lays out Carbon's own
-    // UI around the canvas: the rail on the left, the settings panel on the right, and the drawer
-    // along the bottom between them.
+    // UI around the canvas: the top bar across the top, the rail on the left below it, the
+    // settings panel on the right below the top bar, and the drawer along the bottom between them.
     class Shell : public cocos2d::CCNode {
     public:
         static Shell* create(EditorUI* ui, EditorBridge& bridge, CarbonEditor& editor);
@@ -29,6 +29,7 @@ namespace carbon {
         ContextMenu* contextMenu() const { return m_contextMenu; }
         Drawer* drawer() const { return m_drawer; }
         Panel* panel() const { return m_panel; }
+        TopBar* topBar() const { return m_topBar; }
 
         // Hides Carbon's UI, all but the rail's button that shows it again.
         void setUIHidden(bool hidden);
@@ -52,7 +53,7 @@ namespace carbon {
         CarbonEditor& m_editor;
         cocos2d::CCNode* m_vanillaUI = nullptr;
         LeftRail* m_rail = nullptr;
-        LayerBar* m_layerBar = nullptr;
+        TopBar* m_topBar = nullptr;
         ContextMenu* m_contextMenu = nullptr;
         Drawer* m_drawer = nullptr;
         Panel* m_panel = nullptr;

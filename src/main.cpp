@@ -13,7 +13,7 @@ namespace {
     };
 
     constexpr TestedDependency kTestedDependencies[] = {
-        {"geode.node-ids", "v1.24.0-beta.1"},
+        {"geode.node-ids", "v1.24.0"},
         {"alphalaneous.editor-touch-api", "v1.0.0-beta.4"},
         {"alphalaneous.alphas-ui-pack", "v1.5.0-beta.2"},
     };

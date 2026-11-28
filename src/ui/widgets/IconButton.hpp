@@ -14,6 +14,8 @@ namespace carbon {
         static IconButton* create(Icon icon, float size, std::function<void()> onClick);
 
         void setIcon(Icon icon);
+        // The icon's drawing box (theme::iconSize until set), for buttons smaller than the rail's.
+        void setIconSize(float size);
         void setActive(bool active);
         void setActiveColor(cocos2d::ccColor3B color);
         // Flash the button in the accent color on each click, for actions that show no other
@@ -35,6 +37,7 @@ namespace carbon {
         float m_pulse = 0.f;  // 1 right after a click, fading to 0
         Icon m_icon = Icon::Play;
         float m_size = 0.f;
+        float m_iconSize = 0.f;
         bool m_active = false;
         cocos2d::ccColor3B m_activeColor;
         std::function<void()> m_onClick;

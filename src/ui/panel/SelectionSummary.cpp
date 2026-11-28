@@ -3,6 +3,7 @@
 #include "core/EditorBridge.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <unordered_map>
 
 namespace {
@@ -88,12 +89,17 @@ carbon::SelectionSummary carbon::summarize(EditorBridge& bridge) {
     Shared editorLayer, editorLayer2, zLayer, zOrder;
     SharedColor base, detail;
     Shared channel, enterChannel, material, controlID;
+    Shared rotation, scaleX, scaleY;
     std::unordered_map<int, std::size_t> groupIndex;
     std::size_t ownZLayers = 0;
 
     for (auto object : objects) {
         auto facts = bridge.facts(object);
         auto const& state = facts.state;
+
+        rotation.add(static_cast<int>(std::lround(facts.rotation * 100.f)));
+        scaleX.add(static_cast<int>(std::lround(facts.scaleX * 1000.f)));
+        scaleY.add(static_cast<int>(std::lround(facts.scaleY * 1000.f)));
 
         for (int group : state.groups) {
             auto [it, added] = groupIndex.try_emplace(group, summary.groups.size());
@@ -129,6 +135,17 @@ carbon::SelectionSummary carbon::summarize(EditorBridge& bridge) {
         bool otherBase = addColor(summary.base, base, facts.base);
         bool otherDetail = addColor(summary.detail, detail, facts.detail);
         if (otherBase || otherDetail) ++summary.otherColors;
+    }
+
+    if (!summary.playtesting) {
+        auto center = bridge.selectionCenter();
+        summary.transform.x = static_cast<int>(std::lround(center.x * 100.f));
+        summary.transform.y = static_cast<int>(std::lround(center.y * 100.f));
+        // -180 and 180 are the same turn; the panel shows 180.
+        summary.transform.rotation = rotation.value;
+        if (summary.transform.rotation == -18000) summary.transform.rotation = 18000;
+        summary.transform.scaleX = scaleX.value;
+        summary.transform.scaleY = scaleY.value;
     }
 
     summary.editorLayer = editorLayer.value;

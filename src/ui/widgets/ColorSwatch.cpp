@@ -3,11 +3,13 @@
 #include "core/Theme.hpp"
 #include "ui/Icons.hpp"
 
+#include <algorithm>
+
 using namespace geode::prelude;
 
-carbon::ColorSwatch* carbon::ColorSwatch::create(ccColor3B fill, std::function<void()> onClick) {
+carbon::ColorSwatch* carbon::ColorSwatch::create(ccColor3B fill, std::function<void()> onClick, CCSize size) {
     auto ret = new ColorSwatch();
-    if (ret->init(fill, std::move(onClick))) {
+    if (ret->init(fill, std::move(onClick), size)) {
         ret->autorelease();
         return ret;
     }
@@ -15,13 +17,14 @@ carbon::ColorSwatch* carbon::ColorSwatch::create(ccColor3B fill, std::function<v
     return nullptr;
 }
 
-bool carbon::ColorSwatch::init(ccColor3B fill, std::function<void()> onClick) {
+bool carbon::ColorSwatch::init(ccColor3B fill, std::function<void()> onClick, CCSize size) {
     if (!CCMenuItem::initWithTarget(nullptr, nullptr)) return false;
 
     m_onClick = std::move(onClick);
     m_fill = fill;
     this->setAnchorPoint({0.f, 0.f});
-    this->setContentSize({theme::swatchWidth, theme::swatchHeight});
+    bool natural = size.width <= 0.f || size.height <= 0.f;
+    this->setContentSize(natural ? CCSize{theme::swatchWidth, theme::swatchHeight} : size);
 
     m_drawing = CCDrawNode::create();
     m_drawing->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
@@ -47,6 +50,17 @@ void carbon::ColorSwatch::redraw() {
     // Greyed out, the box fades into the panel instead of to transparent.
     drawRoundedRect(m_drawing, inner, theme::cornerRadius, theme::toColor4F(theme::bgPanel));
     drawRoundedRect(m_drawing, inner, theme::cornerRadius, theme::toColor4F(m_fill, opacity));
+
+    if (m_blending) {
+        // A folded-down corner at the top right.
+        float mark = std::min({theme::blendingMarkSize, inner.size.width, inner.size.height});
+        float right = inner.getMaxX();
+        float top = inner.getMaxY();
+        CCPoint corner[] = {{right - mark, top}, {right, top}, {right, top - mark}};
+        auto color = theme::toColor4F(theme::textPrimary, theme::blendingMarkOpacity * opacity);
+        m_drawing->drawPolygon(corner, 3, color, 0.f, color);
+    }
+
     if (m_bSelected && m_bEnabled) {
         drawRoundedRect(m_drawing, inner, theme::cornerRadius, theme::toColor4F(theme::bgApp, theme::cellPressedOpacity));
     }
@@ -68,6 +82,18 @@ void carbon::ColorSwatch::setHovered(bool hovered) {
     if (m_hovered == hovered) return;
     m_hovered = hovered;
     this->redraw();
+}
+
+void carbon::ColorSwatch::setBlending(bool blending) {
+    if (m_blending == blending) return;
+    m_blending = blending;
+    this->redraw();
+}
+
+void carbon::ColorSwatch::setPressed(bool pressed) {
+    if (m_bSelected == pressed) return;
+    if (pressed) this->selected();
+    else this->unselected();
 }
 
 void carbon::ColorSwatch::setEnabled(bool enabled) {

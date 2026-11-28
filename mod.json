@@ -10,7 +10,7 @@
 	"description": "A mode-less, keyboard-and-mouse level editor UI",
 	"tags": ["editor", "enhancement"],
 	"dependencies": {
-		"geode.node-ids": ">=v1.24.0-beta.1",
+		"geode.node-ids": ">=v1.24.0",
 		"alphalaneous.editor-touch-api": ">=v1.0.0-beta.4",
 		"alphalaneous.alphas-ui-pack": ">=v1.5.0-beta.2"
 	},
@@ -52,6 +52,34 @@
 			"name": "Save and play",
 			"description": "Saves the level and opens it in play mode, like the Save and Play button on the left rail.",
 			"default": "Ctrl+Enter",
+			"category": "editor"
+		},
+		"toggle-move": {
+			"type": "keybind",
+			"name": "Toggle transform controls",
+			"description": "Shows Carbon's move control on the selected objects: drag its red arrow to move them along X, its green arrow along Y, or its square anywhere (by whole grid cells with Shift). Press it again to hide it. Only one of the four controls shows at a time. In the editor, GD's own action on the same key doesn't run.",
+			"default": "One",
+			"category": "editor"
+		},
+		"toggle-warp": {
+			"type": "keybind",
+			"name": "Toggle warp controls",
+			"description": "Shows GD's warp controls on the selected objects, to scale, turn and skew them by dragging handles, and hides them again. Only one of the four controls shows at a time. In the editor, GD's own action on the same key doesn't run.",
+			"default": "Two",
+			"category": "editor"
+		},
+		"toggle-rotate": {
+			"type": "keybind",
+			"name": "Toggle rotate controls",
+			"description": "Shows GD's rotate control on the selected objects, and hides it again. Only one of the four controls shows at a time. In the editor, GD's own action on the same key doesn't run.",
+			"default": "Three",
+			"category": "editor"
+		},
+		"toggle-scale": {
+			"type": "keybind",
+			"name": "Toggle scale controls",
+			"description": "Shows GD's scale control on the selected objects, and hides it again. Only one of the four controls shows at a time. In the editor, GD's own action on the same key doesn't run.",
+			"default": "Four",
 			"category": "editor"
 		},
 		"previous-layer": {

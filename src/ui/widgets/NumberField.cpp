@@ -123,6 +123,10 @@ std::string carbon::NumberField::format(int value, bool sign) const {
     else {
         double whole = static_cast<double>(value) / unitsPerWhole(m_options.decimals);
         text = fmt::format("{:.{}f}", whole, m_options.decimals);
+        if (m_options.trimZeros) {
+            while (text.back() == '0') text.pop_back();
+            if (text.back() == '.') text.pop_back();
+        }
     }
     if (sign && value > 0) text = "+" + text;
     return text;

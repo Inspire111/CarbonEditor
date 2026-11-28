@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -67,6 +68,9 @@ namespace carbon {
             CopyValues,
             PasteState,
             PasteColor,
+            // Carbon's own, with no vanilla handler (see snapToGrid).
+            SnapToGrid,
+            SnapToHalfGrid,
         };
         // Whether the action would do anything now, by the rules vanilla's handlers check.
         bool canRun(EditAction action) const;
@@ -226,6 +230,69 @@ namespace carbon {
         // one, or a channel copying one.
         unsigned channelsInUse(int first, int last) const;
 
+        // Every color of every object in the level, Base and Detail, for Common Colors.
+        void forEachLevelColor(std::function<void(ObjectColor const&)> const& visit) const;
+        // The color a channel shows in the editor now (the level's color, a player color, a copied
+        // one), with this HSV adjustment applied as GD applies it.
+        cocos2d::ccColor3B shownColor(ColorState const& state) const;
+        // Whether the level's channel draws with blending.
+        bool channelBlends(int channel) const;
+        // Sets one color on every given object that has it, as one undo step. detail: the Detail;
+        // otherwise the Base, or the only color of objects whose one color is their Detail.
+        void setColor(std::vector<GameObject*> const& objects, bool detail, ColorState const& state);
+
+        // The Transform section (PLAN.md, Phase 6 changes). Moves go through vanilla's own
+        // EditorUI::moveObject, which keeps objects inside the level and in the right sections.
+        // Turns and scales write what vanilla's rotateObjects and scaleObjects write. Each edit
+        // records vanilla's own Transform undo step (EditorUI::createUndoObject), which holds every
+        // selected object's position, rotation, flip and scale.
+        enum class TransformValue { X, Y, Rotation, ScaleX, ScaleY };
+        // How Rotation and Scale change several objects. Center: as one, around the selection's
+        // center, as vanilla's rotate and scale controls do, so a structure keeps its shape. A drag
+        // always does; a typed value needs the objects to share the value, and otherwise sets each
+        // in place. Each: every object around its own center.
+        enum class Pivot { Center, Each };
+        struct TransformOptions {
+            Pivot pivot = Pivot::Center;
+            bool lockScale = true;  // a change to one scale changes the other in proportion
+        };
+        // Scales the fields accept. Vanilla's scale control stops at 0.5 and 2, but its transform
+        // control and the level format take any.
+        static constexpr double kMinScale = 0.01;
+        static constexpr double kMaxScale = 100.0;
+        // The selection's center, as vanilla's rotate control finds it when no group parent is
+        // involved (EditorUI::getGroupCenter): the middle of the box around the objects, or the one
+        // object's position. X and Y show it.
+        cocos2d::CCPoint selectionCenter() const;
+        // A typed value for the selection. X and Y move it all so its center lands there;
+        // Rotation (degrees, clockwise, as GD turns) and Scale set every object to the value.
+        void setTransform(TransformValue value, double to, TransformOptions options);
+        // A drag of one: each move sets every object to where it was when the drag began, changed by
+        // `offset` (units, degrees or scale), and the end records one undo step for it all.
+        void beginTransformDrag();
+        void dragTransform(TransformValue value, double offset, TransformOptions options);
+        void endTransformDrag();
+
+        // A move control drag (Carbon's own, see MoveControl), inside beginTransformDrag and
+        // endTransformDrag: every object goes where it was when the drag began, plus `offset`.
+        void dragMove(cocos2d::CCPoint offset);
+
+        // Vanilla's controls on the canvas: its warp control (vanilla's transform control) and its
+        // rotate and scale controls. Each shows for the selection and follows it, and goes away
+        // when nothing is selected.
+        enum class Control { Warp, Rotate, Scale };
+        bool isShown(Control control) const;
+        // Shows one, closing the other two. Nothing happens with nothing selected.
+        void showControl(Control control);
+        void hideControl(Control control);
+        void hideControls();
+
+        // Snap to Grid: every selected object moves to where vanilla would place it in the nearest
+        // grid cell, its own offset in the cell included (the free-move snap, EditorUI::ccTouchEnded).
+        // half: to the nearest half-cell step instead, which is a cell's center or the middle of
+        // one of its sides. One undo step.
+        void snapToGrid(bool half);
+
         // The lowest group ID no object uses yet, from the level's GroupID Offset up, as vanilla's
         // Edit Group popup offers it.
         int nextFreeGroup() const;
@@ -286,6 +353,38 @@ namespace carbon {
         void writeColor(GameObject* object, ColorPart part, ColorState const& from, ColorState const& to);
         GJEffectManager* levelColors() const;
         void editObjects(std::vector<GameObject*> const& objects, std::function<void(GameObject*)> const& change);
+
+        // An object's transform, in the values the Transform section edits.
+        struct Placement {
+            cocos2d::CCPoint position;
+            float rotationX = 0.f;  // the two differ only for skewed objects
+            float rotationY = 0.f;
+            float scaleX = 1.f;     // the editor's scale: GD's own over the object's pixel scale
+            float scaleY = 1.f;
+        };
+        Placement readPlacement(GameObject* object) const;
+        // The same to the panel: within a thousandth of a unit, the same scale to thousandths.
+        static bool samePlacement(Placement const& a, Placement const& b);
+        // Changes what differs between the object's placement now and `to`.
+        void applyPlacement(GameObject* object, Placement const& to);
+        // Where a transform edit puts each object, from `from`. typed: `amount` is the value typed;
+        // otherwise how far a drag moved it. center: the selection's, for X and Y; pivot: what
+        // Center turns and scales around.
+        static std::vector<Placement> transformed(
+            std::vector<Placement> const& from, TransformValue value, bool typed, double amount,
+            TransformOptions options, cocos2d::CCPoint center, cocos2d::CCPoint pivot
+        );
+        // vanilla's center of the selection: absolute ignores a group parent among them.
+        cocos2d::CCPoint groupCenter(std::vector<GameObject*> const& objects, bool absolute) const;
+        // What the vanilla UI shows about the selection, after a transform.
+        void finishTransform();
+        struct TransformDrag {
+            std::vector<std::pair<geode::Ref<GameObject>, Placement>> objects;
+            geode::Ref<UndoObject> step;  // vanilla's, made when the drag began, listed when it ends
+            cocos2d::CCPoint center;
+            cocos2d::CCPoint pivot;
+        };
+        std::optional<TransformDrag> m_transformDrag;
         void record(std::vector<PropertyUndo::Change> changes, EditEffects effects);
         void finishPropertyEdit(EditEffects effects);
         void notePopupOpened(int sound);

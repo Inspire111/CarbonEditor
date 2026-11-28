@@ -4,7 +4,7 @@ A Windows-only Geode mod that replaces Geometry Dash's level editor UI with a mo
 
 **The full spec and build plan is [PLAN.md](PLAN.md). Read it before starting any work.**
 
-**Status:** Phases 0–6 done (26 Nov 2026). The changes requested after Phase 6's test also passed in game (27 Nov 2026, PLAN.md Phase 6). So did Unified Colors (27 Nov 2026, PLAN.md Phase 6). Phase 7 (hardening and release) comes after.
+**Status:** Phases 0–6 done (26 Nov 2026). The changes requested after Phase 6's test also passed in game (27 Nov 2026, PLAN.md Phase 6). So did Unified Colors (27 Nov 2026, PLAN.md Phase 6). So did Transform, snapping and Common Colors (28 Nov 2026, PLAN.md Phase 6). The move control and top bar (28 Nov 2026, PLAN.md Phase 6) wait for their in-game test. Phase 7 (hardening and release) comes after.
 
 Carbon is a personal mod. It won't be submitted to the Geode Index, which rejects mods that are mostly AI-written, so don't add index-submission steps.
 
@@ -52,7 +52,7 @@ The build packages the mod and installs the `.geode` into GD's mods folder, so a
 
 ## Dependencies
 
-Tested versions: `geode.node-ids` 1.24.0-beta.1, `alphalaneous.editor-touch-api` 1.0.0-beta.4, `alphalaneous.alphas-ui-pack` 1.5.0-beta.2. Geode rejects exact pins in `mod.json` (only `>=` or `*`), so `mod.json` requires `>=` these, and `src/main.cpp` logs a warning when a different version is loaded. Update both when you test against a new version. Incompatible: `alphalaneous.tinker`, `undefined0.lasso-select`.
+Tested versions: `geode.node-ids` 1.24.0, `alphalaneous.editor-touch-api` 1.0.0-beta.4, `alphalaneous.alphas-ui-pack` 1.5.0-beta.2. Geode rejects exact pins in `mod.json` (only `>=` or `*`), so `mod.json` requires `>=` these, and `src/main.cpp` logs a warning when a different version is loaded. Update both when you test against a new version. Incompatible: `alphalaneous.tinker`, `undefined0.lasso-select`.
 
 ## Licensing
 

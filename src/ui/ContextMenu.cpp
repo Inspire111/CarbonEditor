@@ -13,7 +13,7 @@ using EditAction = carbon::EditorBridge::EditAction;
 
 namespace {
     // The canvas menu's rows over an object, in order; a divider follows the last row of each
-    // group but the last.
+    // group but the last. The snapping rows move every selected object.
     struct RowSpec {
         EditAction action;
         char const* text;
@@ -28,7 +28,9 @@ namespace {
         {EditAction::Duplicate, "Duplicate", true},
         {EditAction::CopyValues, "Copy Values", false},
         {EditAction::PasteState, "Paste State", false},
-        {EditAction::PasteColor, "Paste Color", false},
+        {EditAction::PasteColor, "Paste Color", true},
+        {EditAction::SnapToGrid, "Snap to Grid", false},
+        {EditAction::SnapToHalfGrid, "Snap to Half Grid", false},
     };
 
     // Ahead of the rail's and layer bar's menus (CCMenu's default is -128), so a row that overlaps

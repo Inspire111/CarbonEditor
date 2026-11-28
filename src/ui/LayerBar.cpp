@@ -87,11 +87,8 @@ bool carbon::LayerBar::init() {
     return true;
 }
 
-void carbon::LayerBar::layout(CCRect const& canvas) {
-    this->setPosition({
-        canvas.getMaxX() - theme::layerBarMargin - kWidth,
-        canvas.getMaxY() - theme::layerBarMargin - theme::layerBarHeight,
-    });
+float carbon::LayerBar::width() {
+    return kWidth;
 }
 
 void carbon::LayerBar::refresh() {

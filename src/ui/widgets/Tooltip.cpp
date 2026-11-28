@@ -86,12 +86,14 @@ void carbon::Tooltip::showAt(CCRect const& target) {
     auto screen = CCDirector::get()->getWinSize();
     auto size = this->getContentSize();
 
-    // Centered above the target, or below it when there is no room above.
+    // Centered above the target, or below it when there is no room above. The top bar covers the
+    // top of the screen.
+    float top = screen.height - theme::topBarHeight;
     float x = target.getMidX() - size.width / 2.f;
     float y = target.getMaxY() + theme::tooltipOffset;
-    if (y + size.height > screen.height) y = target.getMinY() - theme::tooltipOffset - size.height;
+    if (y + size.height > top) y = target.getMinY() - theme::tooltipOffset - size.height;
     x = std::clamp(x, 0.f, std::max(0.f, screen.width - size.width));
-    y = std::clamp(y, 0.f, std::max(0.f, screen.height - size.height));
+    y = std::clamp(y, 0.f, std::max(0.f, top - size.height));
 
     auto parent = this->getParent();
     this->setPosition(parent ? parent->convertToNodeSpace({x, y}) : CCPoint{x, y});

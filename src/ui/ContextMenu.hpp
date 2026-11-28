@@ -13,8 +13,8 @@ namespace carbon {
     class ContextMenuRow;
 
     // The right-click menu. On the canvas (PLAN.md, Phase 3) it holds every edit action over an
-    // object, in three groups, and only Paste over empty space; the settings panel opens it with
-    // rows of its own. Each row shows its keybind on the right. InputRouter opens and closes it
+    // object, in four groups (the last snaps to the grid), and only Paste over empty space; the
+    // settings panel opens it with rows of its own. Each row shows its keybind on the right. InputRouter opens and closes it
     // and feeds it the mouse position for hover.
     class ContextMenu : public cocos2d::CCNode {
     public:

@@ -4,8 +4,8 @@
 #include "core/EditorBridge.hpp"
 #include "core/Theme.hpp"
 #include "ui/ContextMenu.hpp"
-#include "ui/LayerBar.hpp"
 #include "ui/LeftRail.hpp"
+#include "ui/TopBar.hpp"
 #include "ui/drawer/Drawer.hpp"
 #include "ui/panel/Panel.hpp"
 
@@ -49,6 +49,8 @@ namespace {
     // corner, and the context menu opens over everything else of Carbon's. The panel sits with
     // the rail.
     constexpr int kRailZOrder = 50;
+    // Above the panel, whose contents scroll up under it.
+    constexpr int kTopBarZOrder = 52;
     constexpr int kDrawerZOrder = 55;
     constexpr int kContextMenuZOrder = 60;
 }
@@ -80,9 +82,9 @@ bool carbon::Shell::init() {
     m_rail->setID("left-rail"_spr);
     this->addChild(m_rail, kRailZOrder);
 
-    m_layerBar = LayerBar::create(m_bridge);
-    m_layerBar->setID("layer-bar"_spr);
-    this->addChild(m_layerBar, kRailZOrder);
+    m_topBar = TopBar::create(m_bridge, m_editor);
+    m_topBar->setID("top-bar"_spr);
+    this->addChild(m_topBar, kTopBarZOrder);
 
     m_panel = Panel::create(m_bridge, m_editor.unifiedColors());
     m_panel->setID("settings-panel"_spr);
@@ -139,10 +141,10 @@ void carbon::Shell::hideVanillaUI() {
 void carbon::Shell::layout(CCSize screen) {
     m_screen = screen;
     m_rail->layout(screen);
-    m_panel->layout(screen);
+    m_topBar->layout(screen, 0.f);
+    m_panel->layout(screen, theme::topBarHeight);
     this->layoutBesidePanel();
     this->updateCanvas();
-    m_layerBar->layout(m_canvas);
     // Its screen position no longer matches the point it was opened at.
     m_contextMenu->close();
 }
@@ -152,7 +154,7 @@ void carbon::Shell::layoutBesidePanel() {
     // narrows as the panel starts sliding in and widens once it is gone, so they never overlap.
     m_panelReserved = m_panel->isVisible() ? theme::panelWidth : 0.f;
     m_drawer->layout(m_screen, theme::railWidth, m_panelReserved);
-    m_contextMenu->setArea({0.f, 0.f, std::max(0.f, m_screen.width - m_panelReserved), m_screen.height});
+    m_contextMenu->setArea({0.f, 0.f, std::max(0.f, m_screen.width - m_panelReserved), std::max(0.f, m_screen.height - theme::topBarHeight)});
 }
 
 void carbon::Shell::updateCanvas() {
@@ -161,11 +163,11 @@ void carbon::Shell::updateCanvas() {
         m_canvas = {0.f, 0.f, m_screen.width, m_screen.height};
         return;
     }
-    // The drawer covers the bottom of the canvas while it is open, and the panel the right side
-    // while something is selected.
+    // The top bar covers the top of the canvas, the drawer the bottom while it is open, and the
+    // panel the right side while something is selected.
     float bottom = m_drawer->coveredHeight();
     float width = std::max(0.f, m_screen.width - theme::railWidth - m_panel->coveredWidth());
-    m_canvas = {theme::railWidth, bottom, width, m_screen.height - bottom};
+    m_canvas = {theme::railWidth, bottom, width, std::max(0.f, m_screen.height - theme::topBarHeight - bottom)};
 }
 
 void carbon::Shell::setUIHidden(bool hidden) {
@@ -173,7 +175,8 @@ void carbon::Shell::setUIHidden(bool hidden) {
     // aside as for a playtest, keeping the armed object, and the panel drops a field being typed in.
     m_uiHidden = hidden;
     m_rail->setUIHidden(hidden);
-    m_layerBar->setVisible(!hidden);
+    m_topBar->setVisible(!hidden);
+    m_topBar->clearHover();
     m_panel->setAway(hidden);
     m_drawer->setAway(hidden);
     if (hidden) {
@@ -196,19 +199,17 @@ void carbon::Shell::update(float dt) {
     }
 
     m_rail->refresh();
-    m_layerBar->refresh();
+    m_topBar->refresh();
     m_contextMenu->refresh();
     m_drawer->refresh(dt);
     m_panel->refresh(dt);
     if ((m_panel->isVisible() ? theme::panelWidth : 0.f) != m_panelReserved) this->layoutBesidePanel();
     this->updateCanvas();
-    // The layer bar keeps to the canvas's top right corner as the panel slides.
-    m_layerBar->layout(m_canvas);
 }
 
 bool carbon::Shell::contains(CCPoint screenPoint) const {
     return m_rail->contains(screenPoint)
-        || (m_layerBar->isVisible() && m_layerBar->boundingBox().containsPoint(screenPoint))
+        || m_topBar->contains(screenPoint)
         || m_contextMenu->contains(screenPoint)
         || m_drawer->contains(screenPoint)
         || m_panel->contains(screenPoint);

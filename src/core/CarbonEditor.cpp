@@ -5,6 +5,7 @@
 #include "input/HitTest.hpp"
 #include "input/InputRouter.hpp"
 #include "ui/LassoOverlay.hpp"
+#include "ui/MoveControl.hpp"
 #include "ui/Shell.hpp"
 #include "ui/panel/Panel.hpp"
 
@@ -21,6 +22,8 @@ namespace {
     // The marquee draws on the canvas, under Carbon's UI.
     constexpr int kShellZOrder = 100;
     constexpr int kLassoZOrder = 90;
+    // On the canvas with vanilla's controls, under the marquee and Carbon's UI.
+    constexpr int kMoveControlZOrder = 80;
 
     using Clock = std::chrono::steady_clock;
 
@@ -37,10 +40,54 @@ carbon::CarbonEditor::CarbonEditor(EditorUI* ui) : m_bridge(ui), m_unifiedColors
     m_lasso->setID("lasso-overlay"_spr);
     ui->addChild(m_lasso, kLassoZOrder);
 
+    m_moveControl = MoveControl::create(m_bridge);
+    m_moveControl->setID("move-control"_spr);
+    ui->addChild(m_moveControl, kMoveControlZOrder);
+
     m_hitTest = std::make_unique<HitTest>(m_shell);
     m_input = std::make_unique<InputRouter>(
-        m_bridge, *m_hitTest, m_lasso, m_shell->contextMenu(), m_shell->drawer(), m_shell->panel()
+        m_bridge, *this, *m_hitTest, m_lasso, m_moveControl,
+        m_shell->contextMenu(), m_shell->drawer(), m_shell->panel(), m_shell->topBar()
     );
+}
+
+namespace {
+    std::optional<carbon::EditorBridge::Control> vanillaControl(carbon::EditorControl control) {
+        using carbon::EditorControl;
+        using Control = carbon::EditorBridge::Control;
+        switch (control) {
+            case EditorControl::Warp: return Control::Warp;
+            case EditorControl::Rotate: return Control::Rotate;
+            case EditorControl::Scale: return Control::Scale;
+            case EditorControl::Move: return std::nullopt;
+        }
+        return std::nullopt;
+    }
+}
+
+bool carbon::CarbonEditor::isControlShown(EditorControl control) const {
+    if (auto vanilla = vanillaControl(control)) return m_bridge.isShown(*vanilla);
+    return m_moveControl && m_moveControl->isActive();
+}
+
+void carbon::CarbonEditor::toggleControl(EditorControl control) {
+    if (!m_moveControl) return;
+    if (this->isControlShown(control)) {
+        if (auto vanilla = vanillaControl(control)) m_bridge.hideControl(*vanilla);
+        else m_moveControl->setActive(false);
+        return;
+    }
+    auto stamp = m_bridge.selectionStamp();
+    if (m_bridge.isPlaytesting() || (!stamp.single && stamp.count == 0)) return;
+    // One at a time.
+    m_moveControl->setActive(false);
+    if (auto vanilla = vanillaControl(control)) {
+        m_bridge.showControl(*vanilla);
+    }
+    else {
+        m_bridge.hideControls();
+        m_moveControl->setActive(true);
+    }
 }
 
 carbon::CarbonEditor::~CarbonEditor() = default;
@@ -86,8 +133,10 @@ bool carbon::CarbonEditor::takeVanillaAction(int action, bool down) {
 }
 
 void carbon::CarbonEditor::beforeUndoStep(bool undo, CCArray* list) {
-    // A number being dragged in the panel becomes its undo step first, so this undo takes it.
+    // A number being dragged in the panel, or the move control's drag, becomes its undo step
+    // first, so this undo takes it.
     m_shell->panel()->endDrag();
+    m_bridge.endTransformDrag();
     m_bridge.applyUndoStep(undo, list);
     // Any undo may change what the panel shows.
     m_shell->panel()->markDirty();

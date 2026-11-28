@@ -13,7 +13,12 @@ namespace carbon {
     class HitTest;
     class InputRouter;
     class LassoOverlay;
+    class MoveControl;
     class Shell;
+
+    // The four canvas controls the top bar and keys 1 to 4 switch: Carbon's own move control and
+    // vanilla's warp, rotate and scale controls. One shows at a time.
+    enum class EditorControl { Move, Warp, Rotate, Scale };
 
     // Carbon's root object for one open editor. Created in the EditorUI::init hook when Carbon is
     // enabled, and destroyed with that EditorUI.
@@ -49,6 +54,11 @@ namespace carbon {
         // one of the panel's steps.
         void beforeUndoStep(bool undo, cocos2d::CCArray* list);
 
+        // Shows the control for the selection, closing the others, or closes it when it shows.
+        // Nothing opens with nothing selected or during a playtest.
+        void toggleControl(EditorControl control);
+        bool isControlShown(EditorControl control) const;
+
     private:
         void buildCatalog();
 
@@ -56,6 +66,7 @@ namespace carbon {
         UnifiedColors m_unifiedColors;
         Shell* m_shell;         // child of the EditorUI
         LassoOverlay* m_lasso;  // child of the EditorUI
+        MoveControl* m_moveControl = nullptr;  // child of the EditorUI, made after the shell
         std::unique_ptr<HitTest> m_hitTest;
         std::unique_ptr<InputRouter> m_input;
         ObjectCatalog m_catalog;

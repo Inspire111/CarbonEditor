@@ -23,6 +23,7 @@ namespace carbon {
             std::string placeholder;
             bool confirmOnBlur = true;  // clicking elsewhere confirms the edit
             int decimals = 0;           // shown after the point; values count in that unit
+            bool trimZeros = false;     // "1.5" and "2" rather than "1.50" and "2.00"
         };
 
         // onConfirm gets the typed value, clamped to the range.
