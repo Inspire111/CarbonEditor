@@ -82,10 +82,45 @@ namespace {
     }
 }
 
+char const* carbon::iconSprite(Icon icon) {
+    switch (icon) {
+        case Icon::Leave: return "leave.png";
+        case Icon::Settings: return "settings.png";
+        case Icon::Pause: return "pause.png";
+        case Icon::Music: return "music.png";
+        case Icon::Stop: return "stop.png";
+        case Icon::Play: return "play.png";
+        case Icon::SaveAndPlay: return "save-and-play.png";
+        case Icon::Link: return "link.png";
+        case Icon::Unlink: return "unlink.png";
+        case Icon::Toggle: return "link-controls.png";
+        case Icon::Lock: return "lock.png";
+        case Icon::Unlock: return "unlock.png";
+        case Icon::Layers: return "all-layers.png";
+        case Icon::Eye: return "show-ui.png";
+        case Icon::EyeOff: return "hide-ui.png";
+        default: return nullptr;
+    }
+}
+
+CCSprite* carbon::createIconSprite(Icon icon, float size) {
+    auto name = iconSprite(icon);
+    if (!name) return nullptr;
+    auto sprite = CCSprite::create(fmt::format("{}/{}", GEODE_MOD_ID, name).c_str());
+    if (!sprite) return nullptr;
+    // Lucide draws in a 24 unit box with its own margin, so the whole image fills the size.
+    auto box = sprite->getContentSize();
+    float largest = std::max(box.width, box.height);
+    if (largest > 0.f) sprite->setScale(size / largest);
+    return sprite;
+}
+
 void carbon::drawIcon(CCDrawNode* node, Icon icon, CCPoint center, float size, ccColor4F color) {
     Pen pen(node, center, size, color);
 
     switch (icon) {
+        case Icon::Leave:
+            break;
         case Icon::Settings: {
             // A gear: a ring with eight teeth and a hole.
             pen.ring(0.f, 0.f, 0.5f);

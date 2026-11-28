@@ -39,8 +39,21 @@ bool carbon::IconButton::init(Icon icon, float size, std::function<void()> onCli
     m_drawing->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
     this->addChild(m_drawing);
 
-    this->redraw();
+    this->updateSprite();
     return true;
+}
+
+void carbon::IconButton::updateSprite() {
+    if (m_sprite) {
+        m_sprite->removeFromParent();
+        m_sprite = nullptr;
+    }
+    m_sprite = createIconSprite(m_icon, m_iconSize);
+    if (m_sprite) {
+        m_sprite->setPosition({m_size / 2.f, m_size / 2.f});
+        this->addChild(m_sprite, 1);
+    }
+    this->redraw();
 }
 
 void carbon::IconButton::redraw() {
@@ -62,19 +75,21 @@ void carbon::IconButton::redraw() {
 
     auto color = !m_bEnabled ? theme::textDisabled : m_active ? m_activeColor : theme::textPrimary;
     if (pulse > 0.f) color = mix(color, theme::accent, pulse);
-    drawIcon(m_drawing, m_icon, {m_size / 2.f, m_size / 2.f}, m_iconSize, theme::toColor4F(color));
+    // White images take the color as a tint; drawn icons are drawn in it.
+    if (m_sprite) m_sprite->setColor(color);
+    else drawIcon(m_drawing, m_icon, {m_size / 2.f, m_size / 2.f}, m_iconSize, theme::toColor4F(color));
 }
 
 void carbon::IconButton::setIcon(Icon icon) {
     if (m_icon == icon) return;
     m_icon = icon;
-    this->redraw();
+    this->updateSprite();
 }
 
 void carbon::IconButton::setIconSize(float size) {
     if (m_iconSize == size) return;
     m_iconSize = size;
-    this->redraw();
+    this->updateSprite();
 }
 
 void carbon::IconButton::setActive(bool active) {

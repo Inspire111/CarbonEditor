@@ -30,9 +30,12 @@ namespace carbon {
     private:
         bool init(Icon icon, float size, std::function<void()> onClick);
         void redraw();
+        // Makes the icon's image again after the icon or its size changed.
+        void updateSprite();
         void update(float dt) override;
 
         cocos2d::CCDrawNode* m_drawing = nullptr;
+        cocos2d::CCSprite* m_sprite = nullptr;  // the icon's image, tinted; null for drawn icons
         bool m_pulseOnClick = false;
         float m_pulse = 0.f;  // 1 right after a click, fading to 0
         Icon m_icon = Icon::Play;

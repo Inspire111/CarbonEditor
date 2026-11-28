@@ -112,7 +112,7 @@ bool carbon::TopBar::init() {
     this->addChild(m_menu);
 
     auto& bridge = m_bridge;
-    m_pause = IconButton::create(Icon::Pause, theme::topBarButton, [&bridge] { bridge.openPauseMenu(); });
+    m_pause = IconButton::create(Icon::Leave, theme::topBarButton, [&bridge] { bridge.openPauseMenu(); });
     m_settings = IconButton::create(Icon::Settings, theme::topBarButton, [&bridge] { bridge.openSettings(); });
     m_menu->addChild(m_pause);
     m_menu->addChild(m_settings);

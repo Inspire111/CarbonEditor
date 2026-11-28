@@ -105,6 +105,12 @@
 		}
 	},
 	"resources": {
+		"sprites": [
+			"resources/icons/*.png"
+		],
+		"files": [
+			"resources/icons/LICENSE-lucide.txt"
+		],
 		"fonts": {
 			"inter": {
 				"path": "resources/fonts/Inter-Regular.ttf",
