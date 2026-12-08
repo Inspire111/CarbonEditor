@@ -8,6 +8,7 @@
 #include "data/ObjectNames.hpp"
 #include "ui/Icons.hpp"
 #include "ui/drawer/DrawerItems.hpp"
+#include "ui/widgets/CoverableInput.hpp"
 #include "ui/widgets/Tooltip.hpp"
 
 #include <algorithm>
@@ -58,7 +59,8 @@ namespace {
 
 namespace carbon {
     // Holds every header and cell. It takes touches only on the visible part of the list, since
-    // rows scrolled under the search field are still there, just clipped.
+    // rows scrolled under the search field are still there, just clipped, and not where the
+    // Select window floats above it.
     class DrawerMenu : public CCMenu {
     public:
         static DrawerMenu* create(Drawer* owner) {
@@ -73,7 +75,8 @@ namespace carbon {
         }
 
         bool ccTouchBegan(CCTouch* touch, CCEvent* event) override {
-            if (!m_owner->listContains(touch->getLocation())) return false;
+            auto point = touch->getLocation();
+            if (!m_owner->listContains(point) || m_owner->isCovered(point)) return false;
             return CCMenu::ccTouchBegan(touch, event);
         }
 
@@ -109,7 +112,7 @@ bool carbon::Drawer::init() {
     this->addChild(m_searchBackground);
 
     float textScale = theme::bodyText / theme::fontEm;
-    m_search = TextInput::create(
+    m_search = CoverableInput::create(
         {theme::searchWidth - kSearchIconSlot - theme::searchPaddingX, theme::searchHeight},
         kSearchPlaceholder, theme::fontRegular
     );
@@ -243,11 +246,15 @@ void carbon::Drawer::open(bool focusSearch) {
 
 void carbon::Drawer::armTopResult() {
     // While searching, the best match is highlighted and armed, so a click on the canvas places it.
-    // With no search, the first favorite is, or the basic block when there are none.
+    // With no search, the first favorite is, or the basic block when there are none. Another mod's
+    // button can't be armed, so the first object shown counts.
     if (!m_open) return;
+    // While another mod's canvas tool is on (one of Allium's brushes), an armed object would take
+    // the canvas from it, so the drawer arms only what the player picks: a click, Enter, the arrows.
+    if (modToolHasCanvas(m_bridge)) return;
     ObjectCell* cell = nullptr;
     if (!m_query.empty()) {
-        if (!m_rows.empty()) cell = this->cellAt(GridPosition{0, 0});
+        cell = this->firstShownObject();
     }
     else if (!m_sections.empty() && !m_sections.front().cells.empty()) {
         cell = m_sections.front().cells.front();
@@ -306,6 +313,11 @@ bool carbon::Drawer::listContains(CCPoint screenPoint) {
     return CCRect{origin.x, origin.y, m_viewport.width, m_viewport.height}.containsPoint(screenPoint);
 }
 
+void carbon::Drawer::setCoveredBy(std::function<bool(CCPoint)> covered) {
+    m_coveredBy = covered;
+    m_search->setCoveredBy(std::move(covered));
+}
+
 bool carbon::Drawer::isSearchFocused() const {
     return m_search->isFocused();
 }
@@ -318,11 +330,38 @@ void carbon::Drawer::escape() {
 
 void carbon::Drawer::armHighlighted() {
     // The highlighted object, or while searching the first one shown, which is the best match.
+    // A highlighted button of another mod's is pressed instead.
     auto cell = m_highlight;
-    if (!cell && !m_query.empty() && !m_rows.empty()) cell = this->cellAt(GridPosition{0, 0});
+    if (!cell && !m_query.empty()) cell = this->firstShownObject();
     if (!cell) return;
+    if (cell->isButton()) {
+        this->pressButton(cell);
+        return;
+    }
     m_bridge.arm(cell->objectID());
     this->updateArmed(false);
+}
+
+void carbon::Drawer::pressButton(ObjectCell* cell) {
+    pressModTabButton(cell->button());
+    // A canvas tool the button turned on (one of Allium's brushes) gets the canvas only while
+    // nothing is armed, so the armed object is put away, and its highlight with it.
+    if (m_bridge.armedObjectID() != 0 && modToolHasCanvas(m_bridge)) {
+        m_bridge.disarm();
+        if (m_highlight && !m_highlight->isButton()) this->setHighlight(nullptr);
+        this->updateArmed(false);
+    }
+}
+
+carbon::ObjectCell* carbon::Drawer::firstShownObject() const {
+    for (auto const& row : m_rows) {
+        auto const& shown = m_sections[row.section].shown;
+        for (std::size_t i = 0; i < row.count; ++i) {
+            auto cell = shown[row.first + i];
+            if (!cell->isButton()) return cell;
+        }
+    }
+    return nullptr;
 }
 
 bool carbon::Drawer::moveHighlight(int dx, int dy) {
@@ -360,10 +399,11 @@ bool carbon::Drawer::moveHighlight(int dx, int dy) {
         position->column = std::min(position->column, m_rows[position->row].count - 1);
     }
 
-    // The highlighted object is the armed one.
+    // The highlighted object is the armed one. A mod's button can't be armed: the armed object
+    // stays as it was while one is highlighted, and Enter presses the button.
     auto cell = this->cellAt(*position);
     this->setHighlight(cell);
-    if (cell) {
+    if (cell && !cell->isButton()) {
         m_bridge.arm(cell->objectID());
         this->updateArmed(false);
     }
@@ -448,18 +488,44 @@ void carbon::Drawer::applySlide() {
 }
 
 void carbon::Drawer::syncCatalog() {
-    // The player may have saved objects since the editor opened, which changes vanilla's custom tab.
+    // The player may have saved objects since the editor opened, which changes vanilla's custom
+    // tab, and other mods may have added editor tabs or buttons since.
     bool changed = m_editor.refreshCatalog();
-    if (m_built && !changed) return;
+    auto modTabs = readModTabs();
+    bool tabsChanged = modTabs != m_modTabs;
+    if (m_built && !changed && !tabsChanged) return;
+
+    auto previousTabs = std::move(m_modTabs);
+    m_modTabs = std::move(modTabs);
+    m_modObjects.clear();
+    for (auto const& tab : m_modTabs) {
+        for (auto const& item : tab.items) {
+            if (item.objectID != 0) m_modObjects.insert(item.objectID);
+        }
+    }
+    // Said when they change, so the log shows what the drawer found.
+    if (!m_built || tabsChanged) {
+        std::string found;
+        for (auto const& tab : m_modTabs) {
+            if (!found.empty()) found += ", ";
+            found += fmt::format("{} ({} items)", tab.title, tab.items.size());
+        }
+        log::info("Drawer: other mods' editor tabs: {}", found.empty() ? std::string("none") : found);
+    }
 
     if (!m_built) {
         this->build();
     }
     else {
         auto const& categories = m_editor.catalog().categories();
-        bool sameSections = categories.size() + 1 == m_sections.size();
+        std::size_t firstModTab = categories.size() + 1;
+        bool sameSections = firstModTab + m_modTabs.size() == m_sections.size();
         for (std::size_t i = 0; sameSections && i < categories.size(); ++i) {
             sameSections = m_sections[i + 1].key == categories[i].key;
+        }
+        for (std::size_t i = 0; sameSections && i < m_modTabs.size(); ++i) {
+            auto const& section = m_sections[firstModTab + i];
+            sameSections = section.key == m_modTabs[i].key && section.title == m_modTabs[i].title;
         }
 
         if (!sameSections) {
@@ -474,6 +540,12 @@ void carbon::Drawer::syncCatalog() {
                 ids.reserve(section.cells.size());
                 for (auto cell : section.cells) ids.push_back(cell->objectID());
                 if (ids != categories[i].objectIDs) this->fillSection(section, categories[i].objectIDs);
+            }
+            // The same sections in the same order were made from previousTabs.
+            for (std::size_t i = 0; i < m_modTabs.size(); ++i) {
+                if (i >= previousTabs.size() || previousTabs[i] != m_modTabs[i]) {
+                    this->fillModTab(m_sections[firstModTab + i], m_modTabs[i]);
+                }
             }
             // A saved object that was a favorite may be gone.
             this->fillFavorites();
@@ -491,7 +563,7 @@ void carbon::Drawer::build() {
     auto const& categories = m_editor.catalog().categories();
 
     m_sections.clear();
-    m_sections.reserve(categories.size() + 1);
+    m_sections.reserve(categories.size() + m_modTabs.size() + 1);
     Section favorites;
     favorites.key = kFavoritesKey;
     favorites.title = kFavoritesTitle;
@@ -501,6 +573,13 @@ void carbon::Drawer::build() {
         Section section;
         section.key = category.key;
         section.title = category.title;
+        m_sections.push_back(std::move(section));
+    }
+    // Other mods' editor tabs follow Saved, vanilla's last tab.
+    for (auto const& tab : m_modTabs) {
+        Section section;
+        section.key = tab.key;
+        section.title = tab.title;
         m_sections.push_back(std::move(section));
     }
 
@@ -513,6 +592,9 @@ void carbon::Drawer::build() {
 
     for (std::size_t i = 0; i < categories.size(); ++i) {
         this->fillSection(m_sections[i + 1], categories[i].objectIDs);
+    }
+    for (std::size_t i = 0; i < m_modTabs.size(); ++i) {
+        this->fillModTab(m_sections[categories.size() + 1 + i], m_modTabs[i]);
     }
     this->fillFavorites();
     m_built = true;
@@ -543,15 +625,23 @@ void carbon::Drawer::fillSection(Section& section, std::vector<int> const& objec
     }
 }
 
+void carbon::Drawer::fillModTab(Section& section, ModTab const& tab) {
+    this->destroyCells(section);
+    section.cells.reserve(tab.items.size());
+    for (auto const& item : tab.items) {
+        section.cells.push_back(item.button ? this->makeButtonCell(item, tab.origin) : this->makeCell(item.objectID));
+    }
+}
+
 void carbon::Drawer::fillFavorites() {
     if (m_sections.empty()) return;
     auto& section = m_sections.front();
     this->destroyCells(section);
-    // Favorites whose object isn't in the catalog now (a deleted saved object, say) stay saved but
-    // aren't shown.
+    // Favorites whose object isn't in the catalog or another mod's tab now (a deleted saved
+    // object, say) stay saved but aren't shown.
     auto const& catalog = m_editor.catalog();
     for (int id : favorites::all()) {
-        if (catalog.contains(id)) section.cells.push_back(this->makeCell(id));
+        if (catalog.contains(id) || m_modObjects.contains(id)) section.cells.push_back(this->makeCell(id));
     }
 }
 
@@ -579,6 +669,13 @@ void carbon::Drawer::destroyCells(Section& section) {
 carbon::ObjectCell* carbon::Drawer::makeCell(int objectID) {
     auto icon = m_bridge.createObjectIcon(objectID, m_editor.catalog().background(objectID));
     auto cell = ObjectCell::create(this, objectID, icon);
+    cell->setVisible(false);
+    m_menu->addChild(cell);
+    return cell;
+}
+
+carbon::ObjectCell* carbon::Drawer::makeButtonCell(ModTabItem const& item, std::string const& note) {
+    auto cell = ObjectCell::createButton(this, item.button.data(), item.name, note);
     cell->setVisible(false);
     m_menu->addChild(cell);
     return cell;
@@ -660,12 +757,16 @@ void carbon::Drawer::updateResultCount() {
         m_resultCount->setVisible(false);
         return;
     }
-    // Objects shown, each once: a favorite also sits in its own section.
+    // Objects shown, each once (a favorite also sits in its own section), and other mods' buttons.
     std::unordered_set<int> shown;
+    std::size_t buttons = 0;
     for (auto const& section : m_sections) {
-        for (auto cell : section.shown) shown.insert(cell->objectID());
+        for (auto cell : section.shown) {
+            if (cell->isButton()) ++buttons;
+            else shown.insert(cell->objectID());
+        }
     }
-    auto count = shown.size();
+    auto count = shown.size() + buttons;
     auto text = count == 0 ? std::string("No matches") : fmt::format("{} {}", count, count == 1 ? "match" : "matches");
     m_resultCount->setString(text.c_str());
     m_resultCount->setVisible(true);
@@ -794,8 +895,9 @@ void carbon::Drawer::updateArmed(bool force) {
     int armed = m_bridge.armedObjectID();
     if (armed == m_armedID && !force) return;
     m_armedID = armed;
+    // Buttons have no object (ID 0), so they never look armed, also with nothing armed.
     for (auto const& section : m_sections) {
-        for (auto cell : section.cells) cell->setArmed(cell->objectID() == armed);
+        for (auto cell : section.cells) cell->setArmed(armed != 0 && cell->objectID() == armed);
     }
 }
 
@@ -815,6 +917,11 @@ bool carbon::Drawer::scrollWheel(CCPoint screenPoint, float notches) {
 
 void carbon::Drawer::onCellClicked(ObjectCell* cell) {
     if (!m_open) return;
+    // Another mod's button does what it does in its own tab. The drawer stays open.
+    if (cell->isButton()) {
+        this->pressButton(cell);
+        return;
+    }
     // Clicking the armed object again disarms it.
     int id = cell->objectID();
     if (m_bridge.armedObjectID() == id) {
@@ -837,8 +944,9 @@ void carbon::Drawer::toggleSection(std::size_t index) {
 }
 
 void carbon::Drawer::rightClick(CCPoint screenPoint) {
+    // Only objects can be favorites.
     auto cell = this->cellAt(screenPoint);
-    if (!cell) return;
+    if (!cell || cell->isButton()) return;
 
     // When Favorites sits above the view, the rows in view stay where they are as it grows or shrinks.
     auto const& favoritesSection = m_sections.front();
@@ -932,6 +1040,13 @@ void carbon::Drawer::updateTooltip(float dt) {
 
 void carbon::Drawer::showTooltip() {
     if (!m_tooltipCell) return;
+    // Another mod's button: its name, when its mod gave it one, and where it comes from.
+    if (m_tooltipCell->isButton()) {
+        auto const& name = m_tooltipCell->buttonName();
+        m_tooltip->setText(name.empty() ? std::string("Button") : name, {m_tooltipCell->buttonNote()});
+        m_tooltip->showAt(screenRect(m_tooltipCell));
+        return;
+    }
     int id = m_tooltipCell->objectID();
 
     // Saved objects have no names, and their IDs are only keys, so they show neither.

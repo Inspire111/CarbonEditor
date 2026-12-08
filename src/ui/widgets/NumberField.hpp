@@ -24,6 +24,9 @@ namespace carbon {
             bool confirmOnBlur = true;  // clicking elsewhere confirms the edit
             int decimals = 0;           // shown after the point; values count in that unit
             bool trimZeros = false;     // "1.5" and "2" rather than "1.50" and "2.00"
+            // When set, confirming the field empty runs this instead of putting the value back (the
+            // Select tool's filters, where empty means any).
+            std::function<void()> onClear;
         };
 
         // onConfirm gets the typed value, clamped to the range.
@@ -61,6 +64,8 @@ namespace carbon {
         void selectAll(float);
         void drawBackground();
         void showValue();
+        // The field was emptied by typing, and empty clears it (Options::onClear).
+        bool clearedByTyping() const;
 
         Options m_options;
         std::function<void(int)> m_onConfirm;

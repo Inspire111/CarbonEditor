@@ -1,6 +1,7 @@
 #include "input/InputRouter.hpp"
 
 #include "core/EditorBridge.hpp"
+#include "core/ModTabs.hpp"
 #include "core/Theme.hpp"
 #include "input/HitTest.hpp"
 #include "ui/ContextMenu.hpp"
@@ -32,9 +33,6 @@ namespace {
     constexpr float kMinPaintStep = 1.f;  // in level units
     constexpr int kMaxPaintSteps = 256;
 
-    // A dragged panel number's cursor jumps across the window within this many pixels of its edge.
-    constexpr LONG kWrapMargin = 2;
-
     // How much Up and Down change a panel field's value, and with Shift held.
     constexpr int kFieldStep = 1;
     constexpr int kFieldShiftStep = 10;
@@ -56,9 +54,9 @@ namespace {
 
 carbon::InputRouter::InputRouter(
     EditorBridge& bridge, CarbonEditor& editor, HitTest const& hitTest, LassoOverlay* lasso, MoveControl* moveControl,
-    ContextMenu* menu, Drawer* drawer, Panel* panel, TopBar* topBar
+    ContextMenu* menu, Drawer* drawer, Panel* panel, TopBar* topBar, SelectWindow* selectWindow
 ) : m_bridge(bridge), m_editor(editor), m_hitTest(hitTest), m_lasso(lasso), m_moveControl(moveControl),
-    m_menu(menu), m_drawer(drawer), m_panel(panel), m_topBar(topBar) {
+    m_topBar(topBar), m_menu(menu), m_drawer(drawer), m_panel(panel), m_selectWindow(selectWindow) {
     using namespace alpha::editor_touch;
 
     m_listeners.push_back(TouchBegin().listen([this](TouchAction& ret, Touch* touch) {
@@ -78,6 +76,10 @@ carbon::InputRouter::InputRouter(
     // playtest (paused included) Carbon stays out of the way and vanilla's drag works.
     m_listeners.push_back(events::MoveCamera().listen([this](CCTouch*& touch) {
         if (m_bridge.isPlaytesting()) return ListenerResult::Propagate;
+        // While another mod's canvas tool has the canvas, the touches Carbon let through are the
+        // tool's and vanilla's. Allium's pan (its pan toggle, or its keybind held) hands its touches
+        // to vanilla to drag the camera this way.
+        if (modToolHasCanvas(m_bridge)) return ListenerResult::Propagate;
         m_bridge.suppressCameraDrag(touch);
         return ListenerResult::Stop;
     }, kPriority));
@@ -94,8 +96,9 @@ carbon::InputRouter::InputRouter(
     m_listeners.push_back(ScrollWheelEvent().listen([this](double, double y) {
         return this->onScroll(y);
     }, kPriority));
-    // Enter and the arrows only matter while the drawer's search field or a panel field has focus.
-    for (auto key : {KEY_Enter, KEY_Up, KEY_Down, KEY_Left, KEY_Right}) {
+    // Enter and the arrows only matter while the drawer's search field or a panel field has focus,
+    // and Tab and Ctrl+Space in the Select window's Code tab.
+    for (auto key : {KEY_Enter, KEY_Up, KEY_Down, KEY_Left, KEY_Right, KEY_Tab, KEY_Space}) {
         m_listeners.push_back(KeyboardInputEvent(key).listen([this](KeyboardInputData& data) {
             return this->onFieldKey(data);
         }, kPriority));
@@ -163,6 +166,19 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
         return ListenerResult::Stop;
     }
 
+    // An editor window takes the presses inside its frame before the editor does. Should a left or
+    // right press there reach the editor anyway, the canvas under the window does nothing; the
+    // middle button still pans.
+    if (button != MouseButton::Middle && m_bridge.isOverEditorWindow(geode::cocos::getMousePos())) {
+        if (button == MouseButton::Left) {
+            this->resetLeft();
+            m_gesture = Gesture::OverUI;
+        }
+        if (button == MouseButton::Right) m_rightOwned = true;
+        ret = TouchAction::Swallow;
+        return ListenerResult::Stop;
+    }
+
     // Carbon's buttons and drawer cells take their own clicks through their menus. A press on a
     // panel number drags it, or starts typing in it when released where it was, and a press on a
     // color slider sets it there and drags it. A Common Colors box sets its color when released on
@@ -173,6 +189,25 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
             this->resetLeft();
             auto mouse = geode::cocos::getMousePos();
             bool playtesting = m_bridge.isPlaytesting();
+            // The Select window floats above the panel and the drawer: its numbers drag or start
+            // typing like the panel's, and its title bar moves it. Its buttons take their own clicks.
+            if (m_selectWindow->contains(mouse) && !m_selectWindow->isCovered(mouse)) {
+                if (auto field = m_selectWindow->fieldAt(mouse)) {
+                    m_gesture = Gesture::FieldPress;
+                    m_fieldOwner = FieldOwner::SelectWindow;
+                    m_selectField = *field;
+                    m_fieldStartX = mouse.x;
+                }
+                else if (m_selectWindow->titleContains(mouse)) {
+                    m_gesture = Gesture::WindowMove;
+                    m_selectWindow->beginMove(mouse);
+                }
+                else {
+                    m_gesture = Gesture::OverUI;
+                }
+                ret = TouchAction::Swallow;
+                return ListenerResult::Stop;
+            }
             // The layer number starts typing on release, like a panel number that wasn't dragged.
             if (!playtesting && m_topBar->layers()->fieldContains(mouse)) {
                 m_gesture = Gesture::LayerFieldPress;
@@ -192,6 +227,7 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
             }
             else if (field) {
                 m_gesture = Gesture::FieldPress;
+                m_fieldOwner = FieldOwner::Panel;
                 m_field = *field;
                 m_fieldStartX = mouse.x;
             }
@@ -236,8 +272,11 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
             }
 
             // With an object armed, every press places it, on objects too (PLAN.md, spec table),
-            // except the second press of a double-click on an object.
+            // except the second press of a double-click on an object. It goes ahead of another
+            // mod's canvas tool: the player armed it.
+            bool tool = modToolHasCanvas(m_bridge);
             if (armed) {
+                this->noteCanvasOwner(tool ? CanvasOwner::ArmedOverTool : CanvasOwner::Carbon);
                 this->resetLeft();
                 ret = TouchAction::Swallow;
                 if (m_bridge.beginTouchControls(touch->getOriginalTouch())) {
@@ -259,7 +298,19 @@ bool carbon::InputRouter::onTouchBegin(TouchAction& ret, Touch* touch) {
                 return ListenerResult::Stop;
             }
 
-            // Vanilla keeps MB1 in its Delete and View modes, which its keybinds still reach.
+            // Another mod's canvas tool (one of Allium's brushes) gets the canvas while nothing is
+            // armed. The press goes on to Editor Touch API, which hands it to the editor's own
+            // touch handler, where the tool's hook takes it; the moves and the release follow it
+            // there (Gesture::None).
+            if (tool) {
+                this->noteCanvasOwner(CanvasOwner::Tool);
+                this->resetLeft();
+                return ListenerResult::Propagate;
+            }
+            this->noteCanvasOwner(CanvasOwner::Carbon);
+
+            // Vanilla keeps MB1 in its Delete and View modes. Its mode keybinds are dropped
+            // (takeVanillaAction), so only another mod could switch to one.
             if (!m_bridge.isEditMode()) return ListenerResult::Propagate;
 
             this->resetLeft();
@@ -321,19 +372,26 @@ bool carbon::InputRouter::onTouchMoved(Touch* touch) {
                 if (point.getDistance(m_start) <= kDragThreshold) return ListenerResult::Stop;
                 m_paintMoved = true;
             }
-            // Nothing is placed under Carbon's UI, where the player couldn't see it; painting
-            // picks up again where the mouse comes back onto the canvas.
-            if (m_hitTest.isMouseOverCarbonUI()) m_paintLast = point;
-            else this->paintTo(point);
+            // Nothing is placed under Carbon's UI or an editor window, where the player couldn't
+            // see it; painting picks up again where the mouse comes back onto the canvas.
+            if (m_hitTest.isMouseOverCarbonUI() || m_bridge.isOverEditorWindow(geode::cocos::getMousePos())) {
+                m_paintLast = point;
+            }
+            else {
+                this->paintTo(point);
+            }
             return ListenerResult::Stop;
 
         case Gesture::FieldPress: {
-            // Moving sideways past the threshold turns the press into a drag of the number.
+            // Moving sideways past the threshold turns the press into a drag of the number. The
+            // cursor then hides and stays put, so the drag goes on however far the mouse moves.
             float distance = geode::cocos::getMousePos().x - m_fieldStartX;
             if (std::abs(distance) <= theme::scrubThreshold) return ListenerResult::Stop;
-            if (m_panel->beginDrag(m_field)) {
+            if (this->beginFieldDrag()) {
                 m_gesture = Gesture::FieldDrag;
-                m_panel->dragTo(distance, shiftHeld());
+                m_fieldDistance = distance;
+                m_cursorLock.lock();
+                this->dragField();
             }
             else {
                 m_gesture = Gesture::OverUI;
@@ -342,8 +400,14 @@ bool carbon::InputRouter::onTouchMoved(Touch* touch) {
         }
 
         case Gesture::FieldDrag:
-            m_panel->dragTo(geode::cocos::getMousePos().x - m_fieldStartX, shiftHeld());
-            this->wrapFieldDragCursor();
+            // Each move adds to the drag. Without the lock, the drag stops at the window's edges.
+            if (m_cursorLock.isLocked()) m_fieldDistance += m_cursorLock.takeDeltaX();
+            else m_fieldDistance = geode::cocos::getMousePos().x - m_fieldStartX;
+            this->dragField();
+            return ListenerResult::Stop;
+
+        case Gesture::WindowMove:
+            m_selectWindow->moveTo(geode::cocos::getMousePos());
             return ListenerResult::Stop;
 
         case Gesture::SliderDrag:
@@ -424,13 +488,22 @@ bool carbon::InputRouter::onTouchEnded(Touch* touch) {
 
         case Gesture::FieldPress:
             m_gesture = Gesture::None;
-            m_panel->editField(m_field);
+            if (m_fieldOwner == FieldOwner::Panel) m_panel->editField(m_field);
+            else m_selectWindow->editField(m_selectField);
             return ListenerResult::Stop;
 
         case Gesture::FieldDrag:
+            m_gesture = Gesture::None;
+            this->endFieldDrag();
+            return ListenerResult::Stop;
+
         case Gesture::SliderDrag:
             m_gesture = Gesture::None;
             m_panel->endDrag();
+            return ListenerResult::Stop;
+
+        case Gesture::WindowMove:
+            m_gesture = Gesture::None;
             return ListenerResult::Stop;
 
         case Gesture::LayerFieldPress:
@@ -488,13 +561,40 @@ bool carbon::InputRouter::onMouseButton(MouseInputData& data) {
         m_leftDown = press;
         // By the release, the touch that press began (if any) has already used the flag.
         if (!press) m_leftClosedMenu = false;
+        // A saved query's button reads Shift on its click, which comes with the release.
+        if (press) m_topBar->notePress(shiftHeld());
     }
 
     // Right-clicking an object in the drawer adds it to Favorites or takes it out, and
     // right-clicking the panel opens its menu where it has one. Both are taken from the raw press,
     // once, before any touch it would cause.
-    if (press && data.button == MouseButton::Right && !m_leftDown && m_bridge.isFrontmost()) {
+    if (press && data.button == MouseButton::Right && !m_leftDown && this->mouseIsCarbons(geode::cocos::getMousePos())) {
         auto mouse = geode::cocos::getMousePos();
+        // A row of the open menu with rows of its own (a saved query in the top bar's "+N" list)
+        // opens them in its place.
+        if (m_menu->contains(mouse)) {
+            auto items = m_menu->rightClickItemsAt(mouse);
+            if (!items.empty()) {
+                m_menu->open(mouse, std::move(items), true);
+                return ListenerResult::Stop;
+            }
+        }
+        // The Select window covers what is under it: a right click there does nothing, except in
+        // the Code tab's editor, which opens Geode's own menu for text (copy, paste…).
+        if (m_selectWindow->contains(mouse) && !m_menu->contains(mouse)) {
+            m_menu->close();
+            if (m_selectWindow->codeContains(mouse)) return ListenerResult::Propagate;
+            return ListenerResult::Stop;
+        }
+        // A saved query on the top bar: Edit code, Copy code, Delete.
+        if (m_topBar->contains(mouse)) {
+            auto items = m_topBar->menuItemsAt(mouse);
+            if (!items.empty()) {
+                m_menu->close();
+                m_menu->open(mouse, std::move(items), true);
+                return ListenerResult::Stop;
+            }
+        }
         if (m_drawer->listContains(mouse)) {
             m_menu->close();
             m_drawer->rightClick(mouse);
@@ -522,17 +622,33 @@ bool carbon::InputRouter::onMouseButton(MouseInputData& data) {
 }
 
 void carbon::InputRouter::onMouseMoved() {
+    // While a panel number is dragged, the cursor is hidden in the window's middle: nothing under
+    // it lights up, and what was hovered when the drag began stays so.
+    if (m_gesture == Gesture::FieldDrag && m_cursorLock.isLocked()) return;
     auto mouse = geode::cocos::getMousePos();
+    // Behind a popup or under an editor window, nothing of Carbon's lights up.
+    bool ours = this->mouseIsCarbons(mouse);
     if (m_menu->isOpen()) {
-        m_menu->hover(mouse);
+        if (ours) m_menu->hover(mouse);
+        else m_menu->clearHover();
+        m_drawer->clearHover();
+        m_panel->clearHover();
+        m_topBar->clearHover();
+        m_selectWindow->clearHover();
+        m_moveControl->setHovered(std::nullopt);
+        return;
+    }
+    // The Select window floats above the panel and the drawer, so nothing under it lights up.
+    if (ours && m_selectWindow->contains(mouse)) {
+        m_selectWindow->hover(mouse);
         m_drawer->clearHover();
         m_panel->clearHover();
         m_topBar->clearHover();
         m_moveControl->setHovered(std::nullopt);
         return;
     }
-    // Behind a popup, nothing of Carbon's lights up.
-    if (m_bridge.isFrontmost()) {
+    m_selectWindow->clearHover();
+    if (ours) {
         m_drawer->hover(mouse);
         m_panel->hover(mouse);
         m_topBar->hover(mouse);
@@ -549,9 +665,14 @@ void carbon::InputRouter::onMouseMoved() {
 
 bool carbon::InputRouter::onScroll(double notches) {
     // Over the panel or the drawer the wheel scrolls it; anywhere else vanilla zooms or scrolls
-    // the canvas.
-    if (!m_bridge.isFrontmost()) return ListenerResult::Propagate;
+    // the canvas, and an editor window over them scrolls itself.
     auto mouse = geode::cocos::getMousePos();
+    if (!this->mouseIsCarbons(mouse)) return ListenerResult::Propagate;
+    // Over the Select window only its Code tab's editor scrolls, and the canvas doesn't zoom.
+    if (m_selectWindow->contains(mouse)) {
+        m_selectWindow->scrollWheel(mouse, static_cast<float>(notches));
+        return ListenerResult::Stop;
+    }
     float amount = static_cast<float>(notches);
     bool scrolled = m_panel->scrollWheel(mouse, amount) || m_drawer->scrollWheel(mouse, amount);
     return scrolled ? ListenerResult::Stop : ListenerResult::Propagate;
@@ -571,7 +692,13 @@ bool carbon::InputRouter::onFieldKey(KeyboardInputData& data) {
 
     bool handled = false;
     auto layers = m_topBar->layers();
-    if (layers->isEditing()) {
+    if (m_selectWindow->isCodeFocused()) {
+        // The Code tab's editor types for itself; it gets Tab, Ctrl+Space, Ctrl+Enter, and the
+        // suggestion list's keys. Everything else goes on to it.
+        bool ctrl = (data.modifiers & KeyboardModifier::Control) ? true : false;
+        handled = m_selectWindow->codeKey(data.key, ctrl);
+    }
+    else if (layers->isEditing()) {
         // The layer number takes Enter, Up and Down as the panel's numbers do.
         int step = (data.modifiers & KeyboardModifier::Shift) ? kFieldShiftStep : kFieldStep;
         switch (data.key) {
@@ -610,6 +737,25 @@ bool carbon::InputRouter::onFieldKey(KeyboardInputData& data) {
             default: break;
         }
     }
+    else if (m_selectWindow->isEditing()) {
+        // The Select window's numbers take the same keys as the panel's.
+        int step = (data.modifiers & KeyboardModifier::Shift) ? kFieldShiftStep : kFieldStep;
+        switch (data.key) {
+            case KEY_Enter:
+                if (data.action == Action::Press) m_selectWindow->confirmEdit();
+                handled = true;
+                break;
+            case KEY_Up:
+                m_selectWindow->stepEdit(step);
+                handled = true;
+                break;
+            case KEY_Down:
+                m_selectWindow->stepEdit(-step);
+                handled = true;
+                break;
+            default: break;
+        }
+    }
     else if (m_drawer->isSearchFocused()) {
         switch (data.key) {
             // Enter in the search field arms. Holding it arms nothing more.
@@ -632,6 +778,27 @@ bool carbon::InputRouter::onFieldKey(KeyboardInputData& data) {
 
 bool carbon::InputRouter::editorHasKeyboard() const {
     return m_bridge.isFrontmost() && !CCIMEDispatcher::sharedDispatcher()->hasDelegate();
+}
+
+bool carbon::InputRouter::mouseIsCarbons(CCPoint screenPoint) const {
+    return m_bridge.isFrontmost() && !m_bridge.isOverEditorWindow(screenPoint);
+}
+
+void carbon::InputRouter::noteCanvasOwner(CanvasOwner owner) {
+    // Said when it changes, so a session's log shows who took the canvas's left clicks.
+    if (owner == m_canvasOwner) return;
+    m_canvasOwner = owner;
+    switch (owner) {
+        case CanvasOwner::Carbon:
+            log::info("Canvas: left clicks are Carbon's");
+            break;
+        case CanvasOwner::Tool:
+            log::info("Canvas: left clicks go to another mod's canvas tool (an Allium brush is on)");
+            break;
+        case CanvasOwner::ArmedOverTool:
+            log::info("Canvas: left clicks place the armed object, ahead of another mod's canvas tool");
+            break;
+    }
 }
 
 bool carbon::InputRouter::onToggleDrawer(Keybind const& keybind) {
@@ -668,8 +835,20 @@ bool carbon::InputRouter::onClose() {
         m_topBar->layers()->cancelEdit();
         return true;
     }
+    if (m_selectWindow->isEditing()) {
+        m_selectWindow->cancelEdit();
+        return true;
+    }
+    // In the Select window: the name prompt, then the suggestion list, then typing in the Code tab.
+    if (m_selectWindow->escapeCode()) return true;
     if (!m_drawer->isSearchFocused() && !this->editorHasKeyboard()) return false;
     if (m_bridge.isPlaytesting()) return false;
+    // The Select window floats above the drawer, so it closes first, unless the drawer's search
+    // has the keyboard.
+    if (m_selectWindow->isOpen() && m_selectWindow->isVisible() && !m_drawer->isSearchFocused()) {
+        m_selectWindow->close();
+        return true;
+    }
     if (m_drawer->isOpen()) {
         m_drawer->escape();
         return true;
@@ -736,24 +915,60 @@ void carbon::InputRouter::onVanillaAction(int action, bool down) {
 }
 
 bool carbon::InputRouter::takeVanillaAction(int action, bool down) {
-    // Group Up and Group Down are vanilla's next and previous layer keys; Carbon's Next layer and
-    // Previous layer keybinds take their place.
-    if (action == static_cast<int>(GJActionID::GroupUp) || action == static_cast<int>(GJActionID::GroupDown)) {
-        return true;
-    }
+    // Vanilla actions that don't fit a mode-less editor are dropped (PLAN.md, vanilla editor
+    // action IDs). Reported as handled, they do nothing, also during a playtest, where vanilla only
+    // passes gameplay actions on (to UILayer, read from the 2.2091 binary).
+    switch (static_cast<GJActionID>(action)) {
+        // Carbon keeps vanilla in Edit mode, or in Build mode while the drawer has an object armed.
+        case GJActionID::CreateMode:
+        case GJActionID::EditMode:
+        case GJActionID::DeleteMode:
+        case GJActionID::ViewMode:
+        // Carbon decides what a drag does: no free move, no vanilla swipe.
+        case GJActionID::FreeMove:
+        case GJActionID::Swipe:
+        // Vanilla's swipe modifier, held on Space (m_spaceSwiping); Space belongs to the drawer.
+        case GJActionID::Spacebar:
+        // Vanilla's next and previous layer keys; Carbon's Next layer and Previous layer keybinds
+        // take their place.
+        case GJActionID::GroupUp:
+        case GJActionID::GroupDown:
+            return true;
 
-    // Vanilla's Paste centers what it pastes on the screen; Carbon's pastes at the mouse, as the
-    // context menu does. With the mouse on Carbon's UI (where the paste would hide) or outside
-    // the window, or during a playtest, vanilla's runs.
-    if (action == static_cast<int>(GJActionID::Paste)) {
-        auto mouse = geode::cocos::getMousePos();
-        auto screen = CCDirector::get()->getWinSize();
-        bool inWindow = mouse.x >= 0.f && mouse.y >= 0.f && mouse.x <= screen.width && mouse.y <= screen.height;
-        if (m_bridge.isPlaytesting() || !inWindow || m_hitTest.isMouseOverCarbonUI()) return false;
-        if (down) m_bridge.run(EditorBridge::EditAction::Paste, m_bridge.screenToWorld(mouse));
-        return true;
+        case GJActionID::EditorPause:
+            return this->takePause(down);
+
+        // Vanilla's Paste centers what it pastes on the screen; Carbon's pastes at the mouse, as the
+        // context menu does. With the mouse on Carbon's UI or an editor window (where the paste
+        // would hide) or outside the window, or during a playtest, vanilla's runs.
+        case GJActionID::Paste: {
+            auto mouse = geode::cocos::getMousePos();
+            auto screen = CCDirector::get()->getWinSize();
+            bool inWindow = mouse.x >= 0.f && mouse.y >= 0.f && mouse.x <= screen.width && mouse.y <= screen.height;
+            if (m_bridge.isPlaytesting() || !inWindow || m_hitTest.isMouseOverCarbonUI()) return false;
+            if (m_bridge.isOverEditorWindow(mouse)) return false;
+            if (down) m_bridge.run(EditorBridge::EditAction::Paste, m_bridge.screenToWorld(mouse));
+            return true;
+        }
+
+        default:
+            return false;
     }
-    return false;
+}
+
+bool carbon::InputRouter::takePause(bool down) {
+    // Vanilla's pause key (Escape by default, like Close or disarm, which runs first and stops the
+    // key when it closes something) closes what Carbon has open first, in the same order. Only
+    // with nothing to close does vanilla pause. Repeats and the release go where the press went;
+    // vanilla tells repeats apart the same way (EditorUI::handleAction reads m_bLastRepeat).
+    if (!down) {
+        bool taken = m_pauseTaken;
+        m_pauseTaken = false;
+        return taken;
+    }
+    if (CCKeyboardDispatcher::get()->getLastRepeat()) return m_pauseTaken;
+    m_pauseTaken = this->onClose();
+    return m_pauseTaken;
 }
 
 void carbon::InputRouter::openContextMenu(CCPoint touchPoint) {
@@ -897,38 +1112,29 @@ void carbon::InputRouter::paintTo(CCPoint touchPoint) {
     }
 }
 
-void carbon::InputRouter::wrapFieldDragCursor() {
-    // The game's window is the foreground one while its button is held.
-    HWND window = GetForegroundWindow();
-    DWORD process = 0;
-    if (!window || !GetWindowThreadProcessId(window, &process) || process != GetCurrentProcessId()) return;
-    RECT client;
-    POINT cursor;
-    if (!GetClientRect(window, &client) || !GetCursorPos(&cursor)) return;
-    POINT left{client.left, client.top};
-    POINT right{client.right, client.bottom};
-    ClientToScreen(window, &left);
-    ClientToScreen(window, &right);
-    LONG width = right.x - left.x;
-    if (width <= 4 * kWrapMargin) return;
+bool carbon::InputRouter::beginFieldDrag() {
+    if (m_fieldOwner == FieldOwner::Panel) return m_panel->beginDrag(m_field);
+    return m_selectWindow->beginDrag(m_selectField);
+}
 
-    // At one edge (or past it, in a window), the cursor jumps to just inside the other one.
-    LONG target = 0;
-    if (cursor.x >= right.x - kWrapMargin) target = left.x + kWrapMargin + 1;
-    else if (cursor.x < left.x + kWrapMargin) target = right.x - kWrapMargin - 2;
-    else return;
-    if (!SetCursorPos(target, cursor.y)) return;
+void carbon::InputRouter::dragField() {
+    if (m_fieldOwner == FieldOwner::Panel) m_panel->dragTo(m_fieldDistance, shiftHeld());
+    else m_selectWindow->dragTo(m_fieldDistance, shiftHeld());
+}
 
-    // The drag measures from where it began. Moving that point by the jump keeps the value going;
-    // the next mouse move reports the cursor where it landed.
-    float pointsPerPixel = CCDirector::get()->getWinSize().width / static_cast<float>(width);
-    m_fieldStartX += static_cast<float>(target - cursor.x) * pointsPerPixel;
+void carbon::InputRouter::endFieldDrag() {
+    // The panel records the drag as one undo step; the window's filters keep no undo.
+    if (m_fieldOwner == FieldOwner::Panel) m_panel->endDrag();
+    else m_selectWindow->endDrag();
+    m_cursorLock.unlock();
+    m_fieldDistance = 0.f;
 }
 
 void carbon::InputRouter::resetLeft() {
     if (m_gesture == Gesture::Lasso) m_lasso->hide();
     if (m_gesture == Gesture::Paint) m_bridge.endStroke();
-    if (m_gesture == Gesture::FieldDrag || m_gesture == Gesture::SliderDrag) m_panel->endDrag();
+    if (m_gesture == Gesture::FieldDrag) this->endFieldDrag();
+    if (m_gesture == Gesture::SliderDrag) m_panel->endDrag();
     if (m_gesture == Gesture::SwatchPress) m_panel->pressCommonColor(std::nullopt);
     if (m_gesture == Gesture::MoveDrag) {
         m_moveControl->setDragged(std::nullopt);

@@ -4,13 +4,32 @@
 #include "core/EditorBridge.hpp"
 #include "core/Theme.hpp"
 #include "ui/ContextMenu.hpp"
+#include "data/SavedQueries.hpp"
 #include "ui/LayerBar.hpp"
+#include "ui/select/SelectWindow.hpp"
 #include "ui/widgets/IconButton.hpp"
 #include "ui/widgets/TextButton.hpp"
+#include "ui/widgets/Tooltip.hpp"
 
 using namespace geode::prelude;
 
 namespace {
+    // A saved query's button shows this many characters of its name at most, then an ellipsis.
+    constexpr std::size_t kShownNameLength = 18;
+    // How long the note a saved query leaves under its button stays, in seconds.
+    constexpr float kNoteDuration = 2.5f;
+
+    std::string shownName(std::string const& name) {
+        // Characters, not bytes: a UTF-8 character's later bytes start with the bits 10.
+        std::size_t characters = 0;
+        for (std::size_t i = 0; i < name.size(); ++i) {
+            if ((static_cast<unsigned char>(name[i]) & 0xC0) == 0x80) continue;
+            if (characters == kShownNameLength) return name.substr(0, i) + "\xE2\x80\xA6";
+            ++characters;
+        }
+        return name;
+    }
+
     struct ControlSpec {
         carbon::EditorControl control;
         char const* text;
@@ -80,7 +99,20 @@ namespace {
         {18, "Global Markers", false},
         {19, "Marker Labels", true},
         {21, "Live Trace In", false},
-        {22, "Live Trace Out", false},
+        {22, "Live Trace Out", true},
+    };
+
+    using Window = carbon::EditorBridge::EditorWindow;
+    struct WindowSpec {
+        Window window;
+        char const* text;
+    };
+    // Vanilla's editor windows, which open from buttons Carbon hides. Each shows a tick while it is
+    // open. Editor Commands is left out: the Tools menu holds its commands.
+    constexpr WindowSpec kWindows[] = {
+        {Window::FindObject, "Find Object"},
+        {Window::GridSettings, "Grid Settings"},
+        {Window::MoveStep, "Move Step"},
     };
 }
 
@@ -118,6 +150,10 @@ bool carbon::TopBar::init() {
     m_menu->addChild(m_settings);
     m_tools = this->addDropdown("Tools", Tools);
     m_view = this->addDropdown("View", View);
+    m_select = TextButton::create("Select", [this] {
+        if (m_selectWindow) m_selectWindow->toggle();
+    });
+    m_menu->addChild(m_select);
 
     auto& editor = m_editor;
     for (std::size_t i = 0; i < m_controls.size(); ++i) {
@@ -129,7 +165,147 @@ bool carbon::TopBar::init() {
     m_layers = LayerBar::create(m_bridge);
     m_layers->setID("layer-bar"_spr);
     this->addChild(m_layers);
+
+    m_note = Tooltip::create();
+    m_note->hide();
+    this->addChild(m_note, 10);
     return true;
+}
+
+void carbon::TopBar::rebuildSaved() {
+    for (auto const& saved : m_savedButtons) m_menu->removeChild(saved.button, true);
+    m_savedButtons.clear();
+    auto const& queries = savedQueries::all();
+    for (std::size_t i = 0; i < queries.size(); ++i) {
+        // The button runs the query with the index it had when the buttons were made, which they
+        // are again on every change.
+        auto button = TextButton::create(shownName(queries[i].name), [this, i] {
+            for (auto const& saved : m_savedButtons) {
+                if (saved.index == i) this->runSaved(i, saved.button);
+            }
+        });
+        m_menu->addChild(button);
+        m_savedButtons.push_back({button, i});
+    }
+    m_savedGeneration = savedQueries::generation();
+}
+
+void carbon::TopBar::layoutSaved(float from, float to) {
+    if (m_moreButton) {
+        m_menu->removeChild(m_moreButton, true);
+        m_moreButton = nullptr;
+    }
+    m_hiddenSaved.clear();
+    float y = (theme::topBarHeight - theme::panelButtonHeight) / 2.f;
+    float room = std::max(0.f, to - from);
+    float all = 0.f;
+    for (auto const& saved : m_savedButtons) all += saved.button->getContentSize().width + theme::topBarGap;
+
+    // All of them, or as many as fit beside a "+N" button for the rest.
+    float x = from;
+    float limit = to;
+    if (all > room + theme::topBarGap) {
+        auto sample = TextButton::create("+99", [] {});
+        limit = to - sample->getContentSize().width - theme::topBarGap;
+    }
+    for (auto const& saved : m_savedButtons) {
+        float width = saved.button->getContentSize().width;
+        bool fits = m_hiddenSaved.empty() && x + width <= limit;
+        saved.button->setVisible(fits);
+        if (!fits) {
+            m_hiddenSaved.push_back(saved.index);
+            continue;
+        }
+        saved.button->setPosition({x, y});
+        x += width + theme::topBarGap;
+    }
+    if (m_hiddenSaved.empty()) return;
+
+    m_moreButton = TextButton::create(fmt::format("+{}", m_hiddenSaved.size()), [this] { this->openSavedDropdown(); });
+    m_moreButton->setOnPress([this] { m_closedByPress = m_dropdownMenu->closedThisFrame(Saved); });
+    m_moreButton->setPosition({x, y});
+    m_menu->addChild(m_moreButton);
+}
+
+void carbon::TopBar::openSavedDropdown() {
+    if (m_closedByPress) {
+        m_closedByPress = false;
+        return;
+    }
+    if (m_dropdownMenu->isOpenFor(Saved)) {
+        m_dropdownMenu->close();
+        return;
+    }
+    auto const& queries = savedQueries::all();
+    std::vector<ContextMenu::Item> items;
+    auto& bridge = m_bridge;
+    for (auto index : m_hiddenSaved) {
+        if (index >= queries.size()) continue;
+        ContextMenu::Item item{
+            queries[index].name, "",
+            [&bridge] { return !bridge.isPlaytesting(); },
+            [this, index] { this->runSaved(index, m_moreButton); },
+            false,
+        };
+        item.rightClick = [this, index] { return this->savedMenu(index); };
+        items.push_back(std::move(item));
+    }
+    if (!m_moreButton || items.empty()) return;
+    auto corner = m_moreButton->convertToWorldSpace({0.f, 0.f});
+    m_dropdownMenu->open(corner, std::move(items), true, Saved);
+}
+
+void carbon::TopBar::runSaved(std::size_t index, CCNode* from) {
+    if (!m_selectWindow) return;
+    bool failed = false;
+    // Shift-click adds what it finds to the selection; a click replaces the selection.
+    auto status = m_selectWindow->runSaved(index, m_pressShift, &failed);
+    if (!status.empty()) this->showNote(status, from);
+}
+
+std::vector<carbon::ContextMenu::Item> carbon::TopBar::savedMenu(std::size_t index) {
+    auto const& queries = savedQueries::all();
+    if (index >= queries.size()) return {};
+    auto name = queries[index].name;
+    auto window = m_selectWindow;
+    std::vector<ContextMenu::Item> items;
+    items.push_back({
+        "Edit code", "", nullptr,
+        [window, index] { if (window) window->editSaved(index); },
+        false,
+    });
+    items.push_back({
+        "Copy code", "", nullptr,
+        [index] {
+            auto const& all = savedQueries::all();
+            if (index < all.size()) clipboard::write(all[index].code);
+        },
+        true,
+    });
+    items.push_back({
+        fmt::format("Delete \"{}\"", shownName(name)), "", nullptr,
+        [index] { savedQueries::remove(index); },
+        false,
+    });
+    return items;
+}
+
+std::vector<carbon::ContextMenu::Item> carbon::TopBar::menuItemsAt(CCPoint screenPoint) {
+    if (!this->contains(screenPoint)) return {};
+    auto local = m_menu->convertToNodeSpace(screenPoint);
+    for (auto const& saved : m_savedButtons) {
+        if (saved.button->isVisible() && saved.button->boundingBox().containsPoint(local)) return this->savedMenu(saved.index);
+    }
+    return {};
+}
+
+void carbon::TopBar::showNote(std::string const& text, CCNode* under) {
+    if (!under) return;
+    m_note->setText(text, {});
+    auto size = under->getContentSize();
+    auto origin = under->convertToWorldSpace({0.f, 0.f});
+    m_note->showAt({origin.x, origin.y, size.width, size.height});
+    m_noteTime = kNoteDuration;
 }
 
 carbon::TextButton* carbon::TopBar::addDropdown(char const* text, Dropdown dropdown) {
@@ -181,6 +357,20 @@ void carbon::TopBar::openDropdown(Dropdown dropdown, TextButton* button) {
             item.keepsOpen = true;
             items.push_back(std::move(item));
         }
+        // A window opens over the menu (windows draw above Carbon's UI); the menu closes on the
+        // next press outside it, as always.
+        for (auto const& spec : kWindows) {
+            auto window = spec.window;
+            ContextMenu::Item item{
+                spec.text, "",
+                [&bridge] { return !bridge.isPlaytesting(); },
+                [&bridge, window] { bridge.toggleWindow(window); },
+                false,
+            };
+            item.checked = [&bridge, window] { return bridge.isWindowOpen(window); };
+            item.keepsOpen = true;
+            items.push_back(std::move(item));
+        }
     }
     // Hanging from the button's bottom left corner.
     auto corner = button->convertToWorldSpace({0.f, 0.f});
@@ -204,7 +394,7 @@ void carbon::TopBar::layout(CCSize screen, float left) {
     x += theme::topBarButton + theme::topBarGap;
     m_settings->setPosition({x, middle});
     x += theme::topBarButton / 2.f + theme::topBarGroupGap;
-    for (auto button : {m_tools, m_view}) {
+    for (auto button : {m_tools, m_view, m_select}) {
         button->setPosition({x, (height - theme::panelButtonHeight) / 2.f});
         x += button->getContentSize().width + theme::topBarGap;
     }
@@ -219,9 +409,26 @@ void carbon::TopBar::layout(CCSize screen, float left) {
         button->setPosition({right, (height - theme::panelButtonHeight) / 2.f});
         right -= theme::topBarGap;
     }
+
+    // The saved queries between Select and the controls.
+    m_savedFrom = x - theme::topBarGap + theme::topBarGroupGap;
+    m_savedTo = right + theme::topBarGap - theme::topBarGroupGap;
+    if (m_savedGeneration != savedQueries::generation()) this->rebuildSaved();
+    this->layoutSaved(m_savedFrom, m_savedTo);
+    m_note->hide();
 }
 
-void carbon::TopBar::refresh() {
+void carbon::TopBar::refresh(float dt) {
+    if (m_savedGeneration != savedQueries::generation()) {
+        m_dropdownMenu->close();
+        this->rebuildSaved();
+        this->layoutSaved(m_savedFrom, m_savedTo);
+    }
+    if (m_noteTime > 0.f) {
+        m_noteTime -= dt;
+        if (m_noteTime <= 0.f) m_note->hide();
+    }
+
     bool playtesting = m_bridge.isPlaytesting();
     auto stamp = m_bridge.selectionStamp();
     bool selected = stamp.single || stamp.count > 0;
@@ -237,6 +444,15 @@ void carbon::TopBar::refresh() {
     m_view->setActive(m_dropdownMenu->isOpenFor(View));
     m_tools->setEnabled(!playtesting);
     m_view->setEnabled(!playtesting);
+    // Select shows while its window is open; during a playtest the window steps aside.
+    m_select->setActive(m_selectWindow && m_selectWindow->isOpen());
+    m_select->setEnabled(!playtesting);
+    // The canvas is the playtest's, so saved queries wait.
+    for (auto const& saved : m_savedButtons) saved.button->setEnabled(!playtesting);
+    if (m_moreButton) {
+        m_moreButton->setEnabled(!playtesting);
+        m_moreButton->setActive(m_dropdownMenu->isOpenFor(Saved));
+    }
 }
 
 void carbon::TopBar::hover(CCPoint screenPoint) {
@@ -245,9 +461,13 @@ void carbon::TopBar::hover(CCPoint screenPoint) {
     for (auto button : m_controls) {
         button->setHovered(inside && button->boundingBox().containsPoint(local));
     }
-    for (auto button : {m_tools, m_view}) {
+    for (auto button : {m_tools, m_view, m_select}) {
         button->setHovered(inside && button->boundingBox().containsPoint(local));
     }
+    for (auto const& saved : m_savedButtons) {
+        saved.button->setHovered(inside && saved.button->isVisible() && saved.button->boundingBox().containsPoint(local));
+    }
+    if (m_moreButton) m_moreButton->setHovered(inside && m_moreButton->boundingBox().containsPoint(local));
     m_layers->setFieldHovered(inside && m_layers->fieldContains(screenPoint));
 }
 
@@ -255,6 +475,9 @@ void carbon::TopBar::clearHover() {
     for (auto button : m_controls) button->setHovered(false);
     m_tools->setHovered(false);
     m_view->setHovered(false);
+    m_select->setHovered(false);
+    for (auto const& saved : m_savedButtons) saved.button->setHovered(false);
+    if (m_moreButton) m_moreButton->setHovered(false);
     m_layers->setFieldHovered(false);
 }
 

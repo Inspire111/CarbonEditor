@@ -1,6 +1,8 @@
 #include "core/EditorBridge.hpp"
 
 #include "core/PropertyUndo.hpp"
+#include "core/UnifiedColors.hpp"
+#include "query/Query.hpp"
 
 #include <alphalaneous.editor-touch-api/API.hpp>
 
@@ -275,19 +277,22 @@ CCPoint carbon::EditorBridge::toScreen(CCPoint worldPoint) const {
     return {pivot.x + offset.x * cosA - offset.y * sinA, pivot.y + offset.x * sinA + offset.y * cosA};
 }
 
+CCPoint carbon::EditorBridge::screenToTouch(CCPoint screenPoint) const {
+    // The reverse of toScreen's rotation.
+    float angle = m_ui->m_editorLayer->m_gameState.m_cameraAngle;
+    if (angle == 0.f) return screenPoint;
+    auto size = CCDirector::get()->getWinSize();
+    CCPoint pivot{size.width / 2.f, size.height / 2.f};
+    float radians = CC_DEGREES_TO_RADIANS(angle);
+    float cosA = std::cos(radians);
+    float sinA = std::sin(radians);
+    auto offset = screenPoint - pivot;
+    return {pivot.x + offset.x * cosA - offset.y * sinA, pivot.y + offset.x * sinA + offset.y * cosA};
+}
+
 CCPoint carbon::EditorBridge::screenToWorld(CCPoint screenPoint) const {
     // The reverse of toScreen: rotate into Editor Touch API's touch space, then into the level.
-    float angle = m_ui->m_editorLayer->m_gameState.m_cameraAngle;
-    if (angle != 0.f) {
-        auto size = CCDirector::get()->getWinSize();
-        CCPoint pivot{size.width / 2.f, size.height / 2.f};
-        float radians = CC_DEGREES_TO_RADIANS(angle);
-        float cosA = std::cos(radians);
-        float sinA = std::sin(radians);
-        auto offset = screenPoint - pivot;
-        screenPoint = CCPoint{pivot.x + offset.x * cosA - offset.y * sinA, pivot.y + offset.x * sinA + offset.y * cosA};
-    }
-    return this->toWorld(screenPoint);
+    return this->toWorld(this->screenToTouch(screenPoint));
 }
 
 bool carbon::EditorBridge::isSelectable(GameObject* object) const {
@@ -519,6 +524,96 @@ void carbon::EditorBridge::pan(CCPoint delta) {
     m_ui->updateSlider();
 }
 
+float carbon::EditorBridge::zoom() const {
+    return m_ui->m_editorLayer->m_objectLayer->getScale();
+}
+
+std::optional<CCRect> carbon::EditorBridge::boundsOf(std::vector<GameObject*> const& objects) const {
+    // Objects sit in batch nodes at the object layer's origin, so their boxes and positions are in
+    // the level already (as getGroupCenter reads positions). An object without a picture still
+    // counts with its position.
+    std::optional<CCRect> bounds;
+    auto grow = [&bounds](CCRect const& rect) {
+        if (!bounds) {
+            bounds = rect;
+            return;
+        }
+        float minX = std::min(bounds->getMinX(), rect.getMinX());
+        float minY = std::min(bounds->getMinY(), rect.getMinY());
+        float maxX = std::max(bounds->getMaxX(), rect.getMaxX());
+        float maxY = std::max(bounds->getMaxY(), rect.getMaxY());
+        bounds = CCRect{minX, minY, maxX - minX, maxY - minY};
+    };
+    for (auto object : objects) {
+        if (!object) continue;
+        auto position = object->getPosition();
+        grow({position.x, position.y, 0.f, 0.f});
+        auto box = object->boundingBox();
+        if (box.size.width > 0.f || box.size.height > 0.f) grow(box);
+    }
+    return bounds;
+}
+
+void carbon::EditorBridge::applyCamera(CCPoint levelPoint, float zoom, CCPoint touchPoint) {
+    auto layer = m_ui->m_editorLayer->m_objectLayer;
+    // Vanilla's zoom buttons go through updateZoom, which zooms around the screen's center and
+    // scales its canvas controls to match.
+    zoom = std::clamp(zoom, kMinZoom, kMaxZoom);
+    if (std::abs(layer->getScale() - zoom) > 0.0001f) m_ui->updateZoom(zoom);
+    this->pan(touchPoint - layer->convertToWorldSpace(levelPoint));
+}
+
+void carbon::EditorBridge::glideCamera(CCPoint levelPoint, float zoom, CCPoint screenPoint, float duration) {
+    auto layer = m_ui->m_editorLayer->m_objectLayer;
+    auto at = this->screenToTouch(screenPoint);
+    CameraGlide glide;
+    glide.at = at;
+    glide.from = layer->convertToNodeSpace(at);
+    glide.fromZoom = layer->getScale();
+    // Where the camera ends once vanilla has kept it inside the level: go there, read it, and come
+    // back, all before anything draws, so the glide heads for where it really stops.
+    auto position = layer->getPosition();
+    this->applyCamera(levelPoint, zoom, at);
+    glide.to = layer->convertToNodeSpace(at);
+    glide.toZoom = layer->getScale();
+    if (duration <= 0.f) {
+        m_glide.reset();
+        return;
+    }
+    if (std::abs(glide.fromZoom - glide.toZoom) > 0.0001f) m_ui->updateZoom(glide.fromZoom);
+    layer->setPosition(position);
+    m_ui->updateSlider();
+    glide.duration = duration;
+    glide.position = layer->getPosition();
+    glide.scale = layer->getScale();
+    m_glide = glide;
+}
+
+void carbon::EditorBridge::updateCamera(float dt) {
+    if (!m_glide) return;
+    auto layer = m_ui->m_editorLayer->m_objectLayer;
+    // The player moved or zoomed the camera, or a playtest started: the glide gives way.
+    bool moved = layer->getPosition().getDistance(m_glide->position) > 0.01f
+        || std::abs(layer->getScale() - m_glide->scale) > 0.0001f;
+    if (moved || this->isPlaytesting()) {
+        m_glide.reset();
+        return;
+    }
+    m_glide->elapsed += dt;
+    float t = std::min(1.f, m_glide->elapsed / m_glide->duration);
+    // Quick at first, settling at the end; the zoom changes by the same factor each frame.
+    float eased = 1.f - (1.f - t) * (1.f - t) * (1.f - t);
+    float zoom = std::exp(std::lerp(std::log(m_glide->fromZoom), std::log(m_glide->toZoom), eased));
+    auto point = m_glide->from + (m_glide->to - m_glide->from) * eased;
+    this->applyCamera(point, zoom, m_glide->at);
+    if (t >= 1.f) {
+        m_glide.reset();
+        return;
+    }
+    m_glide->position = layer->getPosition();
+    m_glide->scale = layer->getScale();
+}
+
 void carbon::EditorBridge::suppressCameraDrag(CCTouch* touch) {
     // Carbon cancels vanilla's MB1 camera drag but keeps its bookkeeping: once the drag passes
     // vanilla's threshold it is marked as a camera drag, so the release isn't treated as a tap
@@ -670,12 +765,73 @@ CCNode* carbon::EditorBridge::createObjectIcon(int objectID, int background) con
     return icon;
 }
 
+namespace {
+    // The frame an editor window takes presses in (EditorWindowPopup::beginTouch, read from the
+    // 2.2091 binary): its size at its scale around m_windowPosition, and this much more on every
+    // side, for its resize corners.
+    constexpr float kWindowTouchMargin = 6.f;
+
+    // The editor's windows that are open: vanilla adds them to the running scene
+    // (SetupTriggerPopup::show, with m_ZOrder 90 from EditorWindowPopup::show).
+    std::vector<EditorWindowPopup*> openWindows(EditorUI* ui) {
+        std::vector<EditorWindowPopup*> windows;
+        auto scene = CCDirector::get()->getRunningScene();
+        if (!scene || !scene->getChildren()) return windows;
+        for (auto child : CCArrayExt<CCNode*>(scene->getChildren())) {
+            auto window = typeinfo_cast<EditorWindowPopup*>(child);
+            if (window && window->m_editorUI == ui) windows.push_back(window);
+        }
+        return windows;
+    }
+}
+
 bool carbon::EditorBridge::isFrontmost() const {
-    // GD sends keys only to the newest keyboard handler, and every popup adds one.
+    // GD sends keys only to the newest keyboard handler, and every popup adds one. The editor's
+    // windows add one too, but pass keys on to the editor unless one of their own fields is
+    // typing (EditorWindowPopup::keyDown and handleAction, read from the 2.2091 binary), so the
+    // editor still has the keyboard while one is on top. A field typing anywhere shows as a text
+    // input delegate, which InputRouter checks as well.
     auto handlers = CCKeyboardDispatcher::get()->m_pHandlers;
     if (!handlers || handlers->count() == 0) return false;
     auto top = static_cast<CCKeyboardHandler*>(handlers->lastObject());
-    return top && top->m_pDelegate == static_cast<CCKeyboardDelegate*>(m_ui);
+    if (!top || !top->m_pDelegate) return false;
+    if (top->m_pDelegate == static_cast<CCKeyboardDelegate*>(m_ui)) return true;
+    auto window = typeinfo_cast<EditorWindowPopup*>(top->m_pDelegate);
+    return window && window->m_editorUI == m_ui;
+}
+
+bool carbon::EditorBridge::isWindowOpen(EditorWindow window) const {
+    auto windows = openWindows(m_ui);
+    return std::any_of(windows.begin(), windows.end(), [window](EditorWindowPopup* open) {
+        return open->m_windowID == static_cast<int>(window);
+    });
+}
+
+void carbon::EditorBridge::toggleWindow(EditorWindow window) {
+    m_ui->toggleWindow(static_cast<int>(window));
+}
+
+bool carbon::EditorBridge::isOverEditorWindow(CCPoint screenPoint) const {
+    for (auto window : openWindows(m_ui)) {
+        if (!window->isVisible()) continue;
+        // Its frame is in the scene's points, as the touches it checks are.
+        float width = window->m_windowWidth * window->m_windowScale;
+        float height = window->m_windowHeight * window->m_windowScale;
+        auto center = window->m_windowPosition;
+        CCRect frame{
+            center.x - width / 2.f - kWindowTouchMargin,
+            center.y - height / 2.f - kWindowTouchMargin,
+            width + 2.f * kWindowTouchMargin,
+            height + 2.f * kWindowTouchMargin,
+        };
+        if (frame.containsPoint(screenPoint)) return true;
+    }
+    return false;
+}
+
+bool carbon::EditorBridge::objectLayerHasChild(std::string_view id) const {
+    auto layer = m_ui->m_editorLayer ? m_ui->m_editorLayer->m_objectLayer : nullptr;
+    return layer && layer->getChildByID(id);
 }
 
 bool carbon::EditorBridge::isEditMode() const {
@@ -1032,6 +1188,86 @@ carbon::ObjectFacts carbon::EditorBridge::facts(GameObject* object) const {
     facts.scaleX = placement.scaleX;
     facts.scaleY = placement.scaleY;
     return facts;
+}
+
+void carbon::EditorBridge::readQueryFacts(GameObject* object, unsigned needs, query::Object& facts) const {
+    // The same values the panel shows, read the same way (readState, facts, readPlacement).
+    facts = query::Object{};
+    facts.id = object->m_objectID;
+    if (needs & query::NeedTransform) {
+        auto placement = this->readPlacement(object);
+        facts.x = placement.position.x;
+        facts.y = placement.position.y;
+        facts.rotation = normalizeDegrees(placement.rotationX);
+        facts.scaleX = placement.scaleX;
+        facts.scaleY = placement.scaleY;
+    }
+    if (needs & query::NeedGroups) {
+        int count = 0;
+        for (int i = 0; i < object->m_groupCount && count < static_cast<int>(facts.groups.size()); ++i) {
+            int group = object->getGroupID(i);
+            if (group > 0) facts.groups[count++] = group;
+        }
+        facts.groupCount = count;
+    }
+    if (needs & query::NeedColors) {
+        for (auto part : {ColorPart::Base, ColorPart::Detail}) {
+            auto color = this->colorFacts(object, part);
+            auto& out = part == ColorPart::Base ? facts.base : facts.detail;
+            out.present = color.changeable;
+            if (!color.changeable) continue;
+            out.channel = color.channel;
+            out.isDefault = color.isDefault;
+            // The sliders' values, as the panel reads them.
+            auto sliders = unified::slidersOf(color.state);
+            out.hue = sliders.hue;
+            out.saturation = sliders.saturation;
+            out.brightness = sliders.brightness;
+            out.blending = this->channelBlends(color.channel);
+        }
+    }
+    if (needs & query::NeedLayers) {
+        facts.editorLayer = object->m_editorLayer;
+        facts.editorLayer2 = object->m_editorLayer2;
+        // What the panel shows: the object's own value, or its default when it has none.
+        facts.zLayer = static_cast<int>(object->getObjectZLayer());
+        facts.zOrder = object->getObjectZOrder();
+    }
+    if (needs & query::NeedFlow) {
+        if (auto trigger = triggerOf(object)) {
+            if (object->canBeOrdered()) facts.channel = trigger->m_channelValue;
+            facts.controlID = trigger->m_controlID;
+        }
+        facts.enterChannel = object->m_enterChannel;
+        facts.material = object->m_objectMaterial;
+    }
+    if (needs & query::NeedFlags) {
+        for (std::size_t i = 0; i < kObjectFlagCount; ++i) {
+            auto field = flagField(object, static_cast<ObjectFlag>(i));
+            facts.flags[i] = field && *field;
+        }
+    }
+}
+
+carbon::EditorBridge::QueryRun carbon::EditorBridge::runQuery(query::Query const& query) const {
+    QueryRun run;
+    auto layer = m_ui->m_editorLayer;
+    auto needs = query.needs();
+    query::Object facts;
+    for (auto object : CCArrayExt<GameObject*>(layer->m_objects)) {
+        if (!object || !query.lists(object->m_objectID)) continue;
+        this->readQueryFacts(object, needs, facts);
+        if (!query.matches(facts)) continue;
+        // What a marquee could select now. validGroup's own lock test skips the layer locking
+        // switch isLayerLocked reads, so the locks are checked as isSelectable does.
+        bool selectable = layer->validGroup(object, false)
+            && !layer->isLayerLocked(object->m_editorLayer)
+            && (object->m_editorLayer2 == 0 || !layer->isLayerLocked(object->m_editorLayer2))
+            && m_ui->canSelectObject(object);
+        if (selectable) run.matches.push_back(object);
+        else ++run.elsewhere;
+    }
+    return run;
 }
 
 void carbon::EditorBridge::forEachLevelColor(std::function<void(ObjectColor const&)> const& visit) const {

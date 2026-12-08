@@ -198,7 +198,12 @@ void carbon::NumberField::onFocusChanged(bool focused) {
 
     auto value = this->typedValue();
     if (value && value != m_value) m_onConfirm(*value);
+    else if (this->clearedByTyping() && m_value) m_options.onClear();
     else this->showValue();
+}
+
+bool carbon::NumberField::clearedByTyping() const {
+    return m_options.onClear && m_input->getString().empty();
 }
 
 void carbon::NumberField::selectAll(float) {
@@ -209,9 +214,11 @@ void carbon::NumberField::selectAll(float) {
 void carbon::NumberField::confirm() {
     if (!m_focused) return;
     auto value = this->typedValue();
+    bool cleared = !value && this->clearedByTyping();
     m_quiet = true;
     m_input->unfocus();
     if (value) m_onConfirm(*value);
+    else if (cleared) m_options.onClear();
     else this->showValue();
 }
 

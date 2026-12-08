@@ -8,9 +8,12 @@
 #include "ui/TopBar.hpp"
 #include "ui/drawer/Drawer.hpp"
 #include "ui/panel/Panel.hpp"
+#include "ui/select/SelectWindow.hpp"
 
+#include <algorithm>
 #include <array>
 #include <string_view>
+#include <vector>
 
 using namespace geode::prelude;
 
@@ -52,6 +55,8 @@ namespace {
     // Above the panel, whose contents scroll up under it.
     constexpr int kTopBarZOrder = 52;
     constexpr int kDrawerZOrder = 55;
+    // The Select window floats above the panel and the drawer, below the context menu.
+    constexpr int kSelectWindowZOrder = 58;
     constexpr int kContextMenuZOrder = 60;
 }
 
@@ -99,6 +104,19 @@ bool carbon::Shell::init() {
     m_drawer->setID("drawer"_spr);
     this->addChild(m_drawer, kDrawerZOrder);
 
+    m_selectWindow = SelectWindow::create(m_bridge, m_editor);
+    m_selectWindow->setID("select-window"_spr);
+    this->addChild(m_selectWindow, kSelectWindowZOrder);
+    m_topBar->setSelectWindow(m_selectWindow);
+    // What floats above takes the presses there: the window over the panel and the drawer, and the
+    // context menu over the window.
+    auto window = m_selectWindow;
+    auto menu = m_contextMenu;
+    m_panel->setCoveredBy([window](CCPoint point) { return window->contains(point); });
+    m_drawer->setCoveredBy([window](CCPoint point) { return window->contains(point); });
+    m_selectWindow->setCoveredBy([menu](CCPoint point) { return menu->contains(point); });
+    m_selectWindow->setFramingArea([this](CCSize content) { return this->framingArea(content); });
+
     // Vanilla's UI is hidden from the first frame on, once every mod's EditorUI::init hook has run.
     this->layout(CCDirector::get()->getWinSize());
     this->scheduleUpdate();
@@ -144,6 +162,7 @@ void carbon::Shell::layout(CCSize screen) {
     m_rail->layout(screen);
     m_topBar->layout(screen, 0.f);
     m_panel->layout(screen, theme::topBarHeight);
+    m_selectWindow->layout(screen);
     this->layoutBesidePanel();
     this->updateCanvas();
     // Its screen position no longer matches the point it was opened at.
@@ -171,6 +190,44 @@ void carbon::Shell::updateCanvas() {
     m_canvas = {theme::railWidth, bottom, width, std::max(0.f, m_screen.height - theme::topBarHeight - bottom)};
 }
 
+CCRect carbon::Shell::framingArea(CCSize content) {
+    // The canvas once the panel shows and the drawer is where it is heading.
+    float bottom = m_drawer->isOpen() ? theme::drawerHeight : 0.f;
+    CCRect canvas{
+        theme::railWidth, bottom,
+        std::max(0.f, m_screen.width - theme::railWidth - theme::panelWidth),
+        std::max(0.f, m_screen.height - theme::topBarHeight - bottom),
+    };
+
+    // The sides of the Select window, where it covers the canvas: left, right, below and above it.
+    std::vector<CCRect> areas;
+    if (m_selectWindow->isVisible()) {
+        auto window = m_selectWindow->boundingBox();
+        if (window.intersectsRect(canvas)) {
+            areas = {
+                {canvas.getMinX(), canvas.getMinY(), window.getMinX() - canvas.getMinX(), canvas.size.height},
+                {window.getMaxX(), canvas.getMinY(), canvas.getMaxX() - window.getMaxX(), canvas.size.height},
+                {canvas.getMinX(), canvas.getMinY(), canvas.size.width, window.getMinY() - canvas.getMinY()},
+                {canvas.getMinX(), window.getMaxY(), canvas.size.width, canvas.getMaxY() - window.getMaxY()},
+            };
+            std::erase_if(areas, [](CCRect const& area) {
+                return area.size.width < theme::framingMinSide || area.size.height < theme::framingMinSide;
+            });
+        }
+    }
+    if (areas.empty()) areas.push_back(canvas);
+
+    // The side that could show the shape largest.
+    auto fit = [&content](CCRect const& area) {
+        return std::min(area.size.width / std::max(content.width, 1.f), area.size.height / std::max(content.height, 1.f));
+    };
+    auto best = *std::max_element(areas.begin(), areas.end(), [&fit](CCRect const& a, CCRect const& b) {
+        return fit(a) < fit(b);
+    });
+    float margin = std::min({theme::framingMargin, best.size.width / 4.f, best.size.height / 4.f});
+    return {best.getMinX() + margin, best.getMinY() + margin, best.size.width - 2 * margin, best.size.height - 2 * margin};
+}
+
 void carbon::Shell::setUIHidden(bool hidden) {
     // Hides Carbon's UI but the rail's toggle button, to see the level alone. The drawer steps
     // aside as for a playtest, keeping the armed object, and the panel drops a field being typed in.
@@ -180,6 +237,7 @@ void carbon::Shell::setUIHidden(bool hidden) {
     m_topBar->clearHover();
     m_panel->setAway(hidden);
     m_drawer->setAway(hidden);
+    m_selectWindow->setUIHidden(hidden);
     if (hidden) {
         m_panel->cancelEdit();
         m_contextMenu->close();
@@ -190,6 +248,7 @@ void carbon::Shell::setUIHidden(bool hidden) {
 void carbon::Shell::update(float dt) {
     this->hideVanillaUI();
     m_bridge.removeToolbarStrip();
+    m_bridge.updateCamera(dt);
     // Channels 1 to 4 go back before anything draws with them.
     m_editor.unifiedColors().enforce();
 
@@ -200,10 +259,11 @@ void carbon::Shell::update(float dt) {
     }
 
     m_rail->refresh();
-    m_topBar->refresh();
+    m_topBar->refresh(dt);
     m_contextMenu->refresh();
     m_drawer->refresh(dt);
     m_panel->refresh(dt);
+    m_selectWindow->refresh(dt);
     if ((m_panel->isVisible() ? theme::panelWidth : 0.f) != m_panelReserved) this->layoutBesidePanel();
     this->updateCanvas();
 }
@@ -212,6 +272,7 @@ bool carbon::Shell::contains(CCPoint screenPoint) const {
     return m_rail->contains(screenPoint)
         || m_topBar->contains(screenPoint)
         || m_contextMenu->contains(screenPoint)
+        || m_selectWindow->contains(screenPoint)
         || m_drawer->contains(screenPoint)
         || m_panel->contains(screenPoint);
 }

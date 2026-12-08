@@ -64,7 +64,7 @@ Carbon needs three mods as hard dependencies (Node IDs, Editor Touch API, Alpha'
 | Node IDs | 1.24.0-beta.1 | Stable IDs for every vanilla editor node Carbon hides or keeps (`playtest-menu`, `link-menu`, `layer-menu`, `editor-buttons-menu`, and so on) | Required dependency |
 | Editor Touch API | 1.0.0-beta.4 | Vanilla editor touch logic split into about 30 events (`GetSelectableObject`, `MoveCamera`, `SelectSwipeRectangle`, `BeginFreeMove`…) plus a `TouchBegin` event that reports which mouse button was pressed | Required dependency; the base of Phase 1 |
 | Alpha's UI Pack | 1.5.0-beta.2 | `TouchDelegate` with right, middle and hover events; `AdvancedScrollLayer` with inertia; `AdvancedScrollBar` | Required (Editor Touch API needs it); used for drawer and panel scrolling and tooltips |
-| Editor Tab API | 3.0.0-beta.5 | `getAllTabs()` to show other mods' build tabs as drawer sections | Optional, Phase 7 only; not the base of the UI |
+| Editor Tab API | 3.0.0-beta.5 | `getAllTabs()` to show other mods' build tabs as drawer sections | Optional dependency since Phase 7 (`"required": false`, `core/ModTabs`); not the base of the UI |
 | GDObjectNames | data version 4 | `objects.csv`: 3,986 object ID → name rows, the same data Tinker's search uses | Download at runtime and cache; do not bundle (no license file) unless Alphalaneous agrees |
 | Tinker | 1.2.0-beta.9 | Reference for object search, context menus, Alt-to-cycle picker, place preview, input handling | Read only, GPL-3; declare incompatible |
 | Silly API | 3.0.0 | Per-trigger metadata (which inputs each trigger has: group, color, item…) | Optional reference for the panel, GPL-3 |
@@ -139,7 +139,7 @@ carbon-editor/
 - **Right** hit-tests objects, selects the top one if it is not already selected, and opens `ContextMenu` at the cursor; over empty space it opens the Paste-only menu.
 - **Left** enters `PendingClick`. Moving more than 4 screen points turns it into `PaintPlace` (armed), `Lasso` (started on empty space) or a no-op drag (started on an object). Releasing without moving applies the click rules from the spec table.
 - Vanilla touch behavior Carbon must cancel is cancelled through Editor Touch API events: `MoveCamera` (MB1 panning), `SelectSwipeRectangle` and `HandleSwipeSelection` (replaced by Carbon's lasso), `BeginFreeMove` (no dragging objects in the MVP). Carbon picks and cycles stacked objects itself (Phase 1 notes), so `GetSelectableObject` is not used.
-- **Keyboard:** Carbon's keys are Geode keybind settings (Space opens the drawer); their handlers stop a key when Carbon acts on it, so vanilla never sees it. A hook on `EditorUI::handleAction` drops the vanilla actions that conflict with a mode-less editor: `Spacebar` (20069), `CreateMode`/`EditMode`/`DeleteMode`/`ViewMode` (20027–20030), `Swipe` (20051) and `FreeMove` (20050), plus `GroupUp`/`GroupDown` (20063/20064), which Carbon's layer keybinds replace. `DeselectAll` (20006) passes through and also disarms the drawer item. (Phase 5 built the keybind settings, the layer filter and `DeselectAll`; the rest of the filter is Phase 7's.)
+- **Keyboard:** Carbon's keys are Geode keybind settings (Space opens the drawer); their handlers stop a key when Carbon acts on it, so vanilla never sees it. A hook on `EditorUI::handleAction` drops the vanilla actions that conflict with a mode-less editor: `Spacebar` (20069), `CreateMode`/`EditMode`/`DeleteMode`/`ViewMode` (20027–20030), `Swipe` (20051) and `FreeMove` (20050), plus `GroupUp`/`GroupDown` (20063/20064), which Carbon's layer keybinds replace. `DeselectAll` (20006) passes through and also disarms the drawer item. `EditorPause` (20067) is taken while Carbon has something to close. (Phase 5 built the keybind settings, the layer filter and `DeselectAll`; Phase 7 the rest of the filter.)
 - **Text fields:** while the drawer search has focus, Carbon keybinds stay silent because Geode keybind settings default to `allow-in-text-inputs: false`. Toggle drawer and Close or disarm allow text inputs, so they still work there; Enter and the arrows are read by the drawer itself.
 
 ## Visual design
@@ -521,18 +521,202 @@ Changed after the third in-game test (requested on 27 Nov 2026; passed in game o
 
 ### Phase 7 — Hardening and release
 
-1. Shortcuts: add Carbon's `keybind` settings (category `editor`): Toggle drawer (Space), Save and Play (Ctrl+Enter). Filter vanilla actions in `handleAction` as described in Architecture. *(Phase 5 added the keybind settings, with Close or disarm and the two layer keybinds; the filter list is left.)*
+1. Shortcuts: add Carbon's `keybind` settings (category `editor`): Toggle drawer (Space), Save and Play (Ctrl+Enter). Filter vanilla actions in `handleAction` as described in Architecture. *(Phase 5 added the keybind settings, with Close or disarm and the two layer keybinds; Phase 7 added the filter list, see the notes.)*
 2. Esc order: close context menu, then drawer, then disarm, then vanilla pause. *(Done in Phase 5.)*
-3. Test with GD's 2.2091 editor windows (Find Object, Grid Settings, Move Step, Editor Commands; all `EditorWindowPopup` subclasses) open: they must stay on top of Carbon UI and receive their clicks.
-4. Optional: list tabs from Editor Tab API's `getAllTabs()` as extra drawer sections so other mods' tabs are not lost.
-5. Write `about.md` with the controls table and add a logo. Carbon stays a personal mod (see Overview), so there is no Geode Index submission.
+3. Test with GD's 2.2091 editor windows (Find Object, Grid Settings, Move Step, Editor Commands; all `EditorWindowPopup` subclasses) open: they must stay on top of Carbon UI and receive their clicks. *(Code for it in Phase 7, see the notes; the test in game is left.)*
+4. Optional: list tabs from Editor Tab API's `getAllTabs()` as extra drawer sections so other mods' tabs are not lost. *(Built in Phase 7, see the notes.)*
+5. Write `about.md` with the controls table and add a logo. Carbon stays a personal mod (see Overview), so there is no Geode Index submission. *(Left for later, as asked on 28 Nov 2026.)*
 
 **Done when:** a full session (open, build, playtest, save, exit, reopen) produces no warnings in the Geode log and no crash.
+
+**Status: built (28 Nov 2026), not yet tested in game.** Steps 1, 3 and 4 below build without errors and the package is installed. The checks at the end of these notes, and the full session above, are left.
+
+**Implementation notes (28 Nov 2026):**
+
+- **Action filter** (`InputRouter::takeVanillaAction`, step 1). The hook on `EditorUI::handleAction` drops `CreateMode`, `EditMode`, `DeleteMode`, `ViewMode` (20027–20030), `FreeMove` (20050), `Swipe` (20051) and `Spacebar` (20069), next to Phase 5's `GroupUp` and `GroupDown`, and reports them handled, so they do nothing. Read from the 2.2091 binary:
+  - `Spacebar` only sets `m_spaceSwiping` (vanilla's swipe while Space is held).
+  - During a playtest, `EditorUI::handleAction` passes every action but its own pause and playtest ones to `UILayer::handleAction`, which handles only the gameplay actions (10001–10032). So dropping editor actions never stops Space from jumping: that is `Player1Jump`, which still gets through.
+  - `EditorPause` (20067) is taken while Carbon has something to close: it runs Close or disarm's order (context menu, a field being typed in, the drawer, the armed object), and only with nothing to close does vanilla pause. With the default keys this changes nothing, since Close or disarm (Escape) runs first and stops the key when it closes something. It matters when vanilla's pause key is bound elsewhere. Repeats and the release follow the press; vanilla tells repeats apart the same way (`CCKeyboardDispatcher::getLastRepeat`).
+  - `DeselectAll` still passes through and disarms (Phase 5). Undo, redo, copy, paste, duplicate, delete, flips, rotations and moves pass through as before.
+- **Editor windows** (step 3), read from the 2.2091 binary:
+  - `EditorUI::toggleWindow(id)` opens window 1 (Editor Commands, `onEditorCommands`), 3 (Find Object, `onFindObject`), 4 (Grid Settings, `onGridSizeIndicator`) and 5 (Move Step, `onDpadStep`), or closes it when it is open. Only Editor Commands and Find Object have keybinds (`OpenCommandMenu`, `FindObject`). The other two open from vanilla buttons Carbon hides, so the top bar's **View menu now lists Find Object, Grid Settings and Move Step** after the view options, each ticked while open (`EditorBridge::toggleWindow`, `isWindowOpen`). They are off during a playtest. Editor Commands was in the list too until 28 Nov 2026, when it was taken out as asked: the Tools menu holds its commands.
+  - **Drawing:** `EditorWindowPopup::show` sets `m_ZOrder` to 90, and `SetupTriggerPopup::show` adds the window to the running scene (no `m_scene` is set). `LevelEditorLayer::init` adds the `EditorUI` to itself at z 100, and Carbon's UI lives inside the `EditorUI`. So every window draws above all of Carbon's UI, with no change needed.
+  - **Clicks:** windows register at touch priority -501 (`FLAlertLayer::registerWithTouchDispatcher`), ahead of Carbon's menus (-128, the context menu -129). `EditorWindowPopup::beginTouch` takes the presses inside the window's frame: its size at its scale around `m_windowPosition`, plus 6 points on every side. Carbon's raw mouse handling ran ahead of that, so under a window (`EditorBridge::isOverEditorWindow`, the same frame) Carbon now takes no hover, wheel, right click (Favorites, panel menus), painting or paste at the mouse. A left or right press inside a window that reaches the editor anyway does nothing on the canvas; the middle button still pans.
+  - **Keys:** a window adds the newest keyboard handler, and its `keyDown` and `handleAction` pass keys and actions on to the editor unless one of its own fields has focus. `EditorBridge::isFrontmost` now counts the editor's own windows as the editor, so Carbon's keys (Space, Escape, 1 to 4, the layer keys) keep working while a window is open, as vanilla's do. A window field that is typing still has the keys: it shows as a text input delegate, which Carbon already checks.
+  - The window fields Carbon reads (`m_editorUI`, `m_windowWidth`, `m_windowHeight`, `m_windowScale`, `m_windowPosition`, `m_windowID`) sit at the offsets the window's own code uses (checked with a throwaway `static_assert`).
+- **Editor Tab API** (step 4) is now an optional dependency (`"required": false` in `mod.json`). Its functions are Geode event exports, so Carbon links nothing and gets empty results when it isn't loaded. It was built against 3.0.0-beta.5 first. The installed copy is 3.0.0-beta.6 since Allium came in, and `src/main.cpp` now names beta.6 as tested; its headers are the same as beta.5's. `core/ModTabs` is the only place that calls it. From Editor Tab API's source:
+  - `getAllTabs()` holds vanilla's build tabs (`block` to `custom`) in the Build mode, `edit`, `delete` and `view` in the other three modes, and every tab other mods make. Mods' tab IDs carry their mod's prefix (`"name"_spr`).
+  - Vanilla's build tabs are also vanilla's create bars, which the catalog reads. Tabs made with `Mode::createTab` are not added to `m_createButtonBars`, so mods' tabs were missing from the drawer.
+  - The Edit tab's items are the 11 transform buttons Editor Tab API makes for it (tags 37–47, `flip-x-button` to `warp-button`), plus whatever mods add with `addItem`. The Delete tab holds its own UI, so its items are only what mods add. The View tab holds vanilla's 22 view buttons, since `setupViewMode` moves vanilla's view menu into it (the first build missed this, and its second test showed a "View Tab" section of vanilla's view buttons).
+- **What the drawer shows** after Saved, read again every time it opens:
+  - One section per tab other mods made, titled with the mod's name (and the tab's own name when the mod has several).
+  - Then "Edit Tab", "Delete Tab" and "View Tab" sections for what mods added to those vanilla tabs. Art Importer, installed on the development PC, adds its button to the Edit tab (its DLL calls `getMode`, `getTab`, `getNode`, `addItem` and `createEditButton`), so it shows under "Edit Tab".
+  - Vanilla's own buttons in those three tabs are left out, since Carbon's own UI replaces them. One kind is any button whose handler is code in GD's executable: vanilla's view buttons all call `EditorUI::onViewButton`, set by `createViewButton` (read from the 2.2091 binary), while mods' buttons call into their own DLL or Geode's. The other is the Edit tab's transform buttons: Editor Tab API makes those itself, so their handlers are in its DLL, and its tags and names give them away.
+  - Objects in those tabs are ordinary object cells: arming, favorites and tooltips as usual. Search finds them by name only when the catalog has them too.
+  - Every other menu item becomes a button cell. It draws the mod's own button where it sits (`NodeMirror`, which visits the hidden node in the cell's place, so it is never moved, Architecture rule 3), and a click presses it (`activate`, if it is enabled). Button cells can't be armed or made favorites. The arrow keys highlight them without arming, Enter presses a highlighted one, and a search shows them when it names their section. Their tooltip gives the button's node ID as a name ("Button" without one; `-button`, `-btn` and `-toggle` dropped) and where it came from.
+  - Tabs that hold their own UI instead of items (`isItemless`) can't become cells. Carbon logs each once at info.
+  - The log names the tabs the drawer found ("Drawer: other mods' editor tabs: …") on the first open and whenever they change.
+- **Other mods' canvas tools** (added on 28 Nov 2026, after Allium "did nothing" in the first try; the log of that session shows the drawer had found its tab):
+  - Editor Touch API (read from its source) gets every touch first and sends `TouchBegin`. Its own listener (priority 0, after Carbon's) is the only caller of `EditorUI::ccTouchBegan`: it calls it virtually, through every mod's hook on it, into its own version of vanilla's touch code, which never calls the original. So when Carbon stops a left press, no mod's hook on the editor's touches runs.
+  - Allium (`alk.allium` 1.0.13, BSL-1.0, read from its source) makes a Build-mode tab of nine buttons: gift, pan, five brush toggles (line, curve, free, polygon, text), settings and finalize. A brush toggle adds a `BrushDrawer` named `alk.allium/brush-drawer` to the level's object layer, and Allium's hook on `EditorUI::ccTouchBegan` (and Moved and Ended) draws with every touch while it is there. Its toggles are `MenuItemTogglerExtra`, a `CCMenuItemSpriteExtra` whose state is private, so only that node shows that a brush is on.
+  - `core/ModTabs` keeps a table of such tools by that node (`modToolHasCanvas`; Allium's is the only entry). While one is in the object layer and nothing is armed, `InputRouter` lets left presses on the canvas through (Propagate, `Gesture::None`), so they reach Allium's hook, and their moves and release follow. An armed object still places as usual. Right clicks, the middle button and Carbon's UI stay Carbon's.
+  - Pressing a drawer button that turns such a tool on disarms, so the next click on the canvas draws. Pressing the same toggle again takes the tool away, and the canvas is Carbon's again.
+  - Button cells no longer require the button to be in the node tree (a tab may keep the buttons of pages it isn't showing out of it), for drawing or for pressing.
+- **Changed after the second test** (29 Nov 2026: Allium "works a little bit until it doesn't"; the log showed no errors, four editor sessions, and the drawer finding Allium's tab each time):
+  - The drawer arms something on its own each time it opens and whenever its search changes (the best match, or the first favorite or basic block), and an armed object goes ahead of the tool. So after the drawer opened again, or its search changed or was cleared, clicks on the canvas placed objects instead of drawing.
+  - Now, while a canvas tool is on, the drawer arms only what the player picks: a click on an object, Enter, the arrow keys. A picked object still goes ahead of the tool, and putting it away (Esc, clicking it again, closing the drawer) gives the canvas back to the tool.
+  - Carbon no longer cancels vanilla's camera drag while a canvas tool has the canvas. Allium's own panning (its pan toggle, or its keybind held, Space by default) hands its touches to vanilla for that. Before, it did nothing, so with Allium's pan toggle on, the canvas seemed dead.
+  - Ruled out: Allium's Space keybind and Carbon's drawer key. Geode sends a key's release to every keybind that saw its press, even while a text field has focus, so Allium's pan can't be left stuck on. Allium's Text brush registers as a text input target, so Carbon's keys stay quiet while it types.
+  - The log now says who gets the canvas's left clicks whenever that changes: "Canvas: left clicks are Carbon's", "… go to another mod's canvas tool (an Allium brush is on)", or "… place the armed object, ahead of another mod's canvas tool".
+
+**Still to check in game:**
+
+- The full session in "Done when", with Editor Tab API and Art Importer installed as they are.
+- **Filter:** in GD's keybind menu (Editor tab), bind Build Mode, Delete Mode, Free Move or Swipe to a spare key. In the editor, the key does nothing. Holding Space and dragging never swipes. Space still jumps in a playtest.
+- **Pause key:** bind GD's pause to another key, then open the drawer and press it. The drawer closes first, and only a second press pauses.
+- **Windows:** open each of the three from the View menu (and Editor Commands with its keybind, if it has one), over the panel, the drawer and the canvas:
+  - The window draws above Carbon's UI and takes its clicks, wheel and right clicks.
+  - Nothing of Carbon's highlights under it.
+  - Space, 1 to 4 and Escape still work while it is open, except while typing in its field.
+  - Escape with nothing of Carbon's open pauses, as vanilla does.
+  - Ctrl+V with the mouse over a window pastes at the screen's center.
+- **Tabs:** open the drawer and scroll to its end (or search "allium" or "edit"):
+  - An "Allium Drawing Tool" section shows Allium's nine buttons as they look in its tab, with tooltips (Line, Curve…).
+  - An "Edit Tab" section shows Art Importer's button; clicking it starts Art Importer.
+  - The log line "Drawer: other mods' editor tabs: …" lists both, and no View Tab.
+- **Allium:** with an object armed, click Line in the drawer. The object disarms, and dragging on the canvas draws Allium's line; Finalize turns it into objects. With the brush on, close and reopen the drawer, type a search and clear it: drawing keeps working, and nothing is armed until you pick an object. Picking one places it instead of drawing, and Esc gives the canvas back to the brush. Click Line again: clicks select and lasso as usual. The log's "Canvas:" lines follow along.
+- With Editor Tab API turned off, the extra sections are gone and nothing else changes.
+
+### Select tool and rail changes (requested on 8 Dec 2026)
+
+Asked for on 8 Dec 2026, with four questions answered then: where the Select tool opens, how the Basic tab's number filters work, how much the Code tab helps, and which conditions an object listed twice follows. Built in three parts, each tested in game before the next starts:
+
+1. **Rail and number drags.** *Passed in game (8 Dec 2026).*
+2. **The Select window and its Basic tab**, with the query language underneath, since the Basic tab writes it. *Passed in game (8 Dec 2026).* Asked for after its test: a Camera option that moves to what a query found, or zooms to fit it. *Passed in game (8 Dec 2026).*
+3. **The Code tab and saved queries.** *Built (8 Dec 2026), not yet tested in game.*
+
+**Part 1:**
+
+- **Rail order:** Save and Play, Playtest, Stop, Music (Save and Play and Music swapped places). In the link group, the link controls toggle now comes first, above Link and Unlink.
+- **Link and Unlink** are greyed out while link controls are off (vanilla's `m_linkControlsDisabled`), so they take no click and don't flash. With link controls on they follow vanilla's enable rules, as before. GD's own link keybinds are unchanged.
+- **Dragging a panel number** hides the cursor and holds it in the middle of the game window: each mouse move adds to the drag, and the cursor goes back to the middle, so the value keeps changing however far the mouse goes. On release the cursor shows again where the press began. This replaces the jump to the window's other edge (Phase 6, Transform). While a number is dragged, nothing else of Carbon's lights up under the hidden cursor.
+
+**Checked in game (part 1, passed on 8 Dec 2026):**
+
+- The rail shows Save and Play, Playtest, Stop, Music, then the link toggle, Link, Unlink (the link controls show only when they are on in GD's editor settings).
+- With the link toggle off, Link and Unlink are grey and clicking them does nothing; with it on, they work and flash.
+- Dragging any panel number (X, a layer, a hue) far to either side keeps changing it, with no cursor showing and no jump. The cursor comes back where the press began, and Shift still steps by 10. A short click still starts typing.
+
+**The Select tool (parts 2 and 3):**
+
+- **Opening:** a Select button on the top bar, right of View, opens a floating window in Carbon's style with two tabs, Basic and Code. It stays open while the player works: it is dragged by its title and closes with its × or Close or disarm (Esc), and the canvas and panel keep working around it.
+- **Running:** Execute runs the query, with Replace (the selection becomes the matches) or Add (the matches join the selection). A run is one vanilla selection undo step, and it selects only what a marquee could (nothing on a locked layer, and only what vanilla's `canSelectObject` accepts). The window says how many objects were selected. Its Camera choice (Off, Move or Zoom) then moves the camera to what the run found, or moves and zooms to fit it; saved queries run from the top bar follow the same choice.
+- **Saving:** Save keeps the query under a name, across levels and restarts (the mod's saved values). Saved queries show on the top bar right of Select, by name; those that don't fit go into a More dropdown. A click runs one with Replace, Shift-click with Add. Right-click opens a menu with Delete, Copy code and Edit code, which opens the Code tab with it (saving keeps its name).
+- **Basic tab:** these filters, and only these, each ignored while empty: Group ID; Base and Detail hue, saturation and brightness; X; Y; Rotation; Scale X; Scale Y; Blending (any, yes or no); Editor layer (either of the object's two); Z layer; Enter Channel; Material. Number filters have From and To fields: one filled matches that value, both match the range. Filters combine with AND. The tab writes the query language below, so a Basic query can be saved too.
+- **Code tab:** a multi-line editor (Geode's `TextInput` in multiline mode, with a monospace font) that colors keywords, names, numbers, strings and comments, underlines an error and shows its message, and suggests what can come next as the player types (tabs, object names after `tab.`, aliases, properties, IS options), accepted with Tab.
+
+**The query language** (the request's example, with its three slips fixed: a missing comma after `AS n`, the parenthesis opening after AND, and `o.group IS no_audio_scale` read as `o IS no_audio_scale`):
+
+```sql
+SELECT outlines.thick_outline_inner_corner AS t,
+       slopes.neon_outline_slope AS n,
+       outlines AS o
+WHERE base_color.hue = 25
+  AND base_color = "red"
+  AND IS blending
+  AND t.group = 123
+  AND (n.group = 123 OR n.group = 124)
+  AND o.group != 123
+  AND o IS no_audio_scale
+```
+
+- **SELECT** lists sets of objects, separated by commas, each with an optional alias (`AS`): a build tab (`outlines`), one object kind in a tab (`outlines.outline_inner_corner`), or `*` for every object in the level. A query without SELECT means `*`. Tabs are the drawer's sections, by title or Node IDs' key, singular or plural (`outline`, `outlines`, `pixel_art`, `deco`, `3d`). There is no `saved` tab: placed saved objects are ordinary objects. Object names are GDObjectNames' names in snake_case ("Outline Inner Corner" is `outline_inner_corner`); the names are unique (version 4 checked on 8 Dec 2026). The example's names are placeholders.
+- **The most specific entry wins:** an object follows the conditions of the most specific entry that lists it. An object kind beats its tab, and a tab beats `*`, so in the example inner corners follow t's conditions only, and o means the other outlines. Entries equally specific both apply: the object is selected if it passes either. The result is every entry's matches together.
+- **Aliases in WHERE:** a condition that names an alias applies only to that alias's objects. For other objects it drops out of its AND or OR, so `t.group = 1 OR n.group = 2` means t objects in group 1 and n objects in group 2. A condition without an alias applies to every object.
+- **Operators:** `=`, `!=` (or `<>`), `<`, `<=`, `>`, `>=`, `BETWEEN a AND b`, `IN (a, b, …)`, `AND`, `OR`, `NOT` and parentheses; `IS option`, `alias IS option` and `IS NOT option`. IS is optional: `hide`, `t.hide` and `NOT hide` mean `IS hide`, `t IS hide` and `IS NOT hide`. `--` starts a comment that runs to the end of the line. Keywords work in any case, strings take single or double quotes.
+- **Groups:** `group = 5` (or `groups`) is "in group 5", and `group != 5` is "not in group 5". `BETWEEN`, `IN`, `<` and `>` match an object with any group that fits.
+- **Properties:** `id`, `x`, `y`, `rotation`, `scale_x`, `scale_y`, `group`; `base_color` and `detail_color` (`red`, `black`, `light_bg`, `player_1`, `player_2`, `default`, or a channel number) and their `hue`, `saturation` and `brightness` (`base_color.hue` and `base_color_hue` are the same); `editor_layer` (either of the two), `editor_layer_1`, `editor_layer_2`; `z_layer` (`b5` to `b1`, `t1` to `t4`), `z_order`; `channel`, `enter_channel`, `material`, `control_id`.
+- **IS options:** every tick box in the panel (`dont_fade`, `dont_enter`, `no_touch`, `hide`, `no_effects`, `high_detail`, `no_glow`, `no_particles`, `no_audio_scale`, `scale_stick`, `group_parent`, `area_parent`, `dont_boost_x`, `dont_boost_y`, `single_ptouch`, `passable`, `non_stick_x`, `non_stick_y`, `extra_sticky`, `extended_collision`, `center_effect`, `ice_block`, `grip_slope`), plus `blending`.
+- **Either color, unless one is named** (changed on 8 Dec 2026, after part 3's first test): `blending`, `color`, `hue`, `saturation` and `brightness` without a color mean either of the object's colors, as groups do (one matching is enough, and `!=` needs neither to match). `base_color IS blending` and `detail_color IS blending` (or `base_color.blending`) name one; so do `base_color.hue` and `detail_color = red`. An alias can lead: `t.base_color IS blending`. The Basic tab's Blending filter means either color now; its hue, saturation and brightness rows stay the Base's and the Detail's.
+- **Numbers** match as the panel rounds them: X, Y and rotation to 0.01, scale to 0.001, hue to whole degrees, saturation and brightness to 0.01.
+
+**Part 2 notes (8 Dec 2026):**
+
+- **The engine** is `src/query`, with no GD code in it, so it builds and runs outside the game: `Syntax` reads the text (tokens, then SELECT's entries and WHERE's conditions), `Query` looks the names up against a catalog of the build tabs and object names (`CarbonEditor::queryCatalog`, saved objects left out) and evaluates objects, and `BasicQuery` turns the Basic tab's filters into a query. Its tests, `tests/query_test.cpp` (150 checks: errors, the request's example, aliases, groups, colors, layers, rounding, the Basic tab's code), build with clang-cl outside the mod (the file's first lines give the command) and pass. The engine runs a three-entry query on 100,000 objects in under 2 ms.
+- **Decided while building:**
+  - A value an object doesn't have is unknown, as SQL's NULL: a trigger's colors, Channel on objects that can't be ordered, Control ID on objects that aren't triggers. Neither `=` nor `!=` selects such an object, and NOT keeps it unknown, so `detail_color.hue != 0` only finds objects with a Detail.
+  - For groups and `editor_layer`, one matching value is enough, and `!=`, NOT BETWEEN and NOT IN need none to match.
+  - `editor_layer` reads an editor layer 2 of 0 as none, as vanilla's `LevelEditorLayer::validGroup` does (read from the 2.2091 binary).
+  - Without AS, an entry goes by its last name, as in SQL: `SELECT outlines WHERE outlines.group = 1`. An alias can't be a property or option name, and a name two entries go by is refused where it's used.
+  - More spellings: `main` and `main_color` for the Base (the request's word), `sat` and `bright`, `object_id`, `layer`, and `base_color.blending` for `blending`.
+  - Errors say what is wrong and how to write it, and suggest the closest name (by edits, or the shortest name that contains what was typed). The request's three slips get errors of their own.
+- **What a run selects** (`EditorBridge::runQuery`): every object of the level that matches and that a marquee could select: on the editor layer shown (`validGroup`), on no locked layer (`isLayerLocked`, for both layers), and let through by vanilla's select filter (`canSelectObject`). Matches that fail those are only counted, and the window says how many are on hidden or locked layers. A run that matches nothing leaves the selection as it was. Otherwise `selectMany` replaces or adds, which is one vanilla selection undo step with vanilla's marquee sound. Each run logs a "Select:" line with the query, the counts and the time.
+- **The window** (`ui/select/SelectWindow`), 210 points wide: a title bar with Basic, Code (greyed out until part 3) and a cross; the filters in two columns (the right one under Base and Detail headings, with Blending as Any, Yes and No); a row of Z layer buttons (B5 to T4, any of them); a status line; Replace and Add, Clear and Execute. It opens centered under the top bar, is dragged by its title bar inside the screen (below the top bar, right of the rail), and keeps its place and its Replace or Add between sessions (saved values `select-window-left`, `select-window-top`, `select-add`). It draws above the panel and the drawer and below the context menu, and steps aside during a playtest and while Carbon's UI is hidden.
+- **Its fields** are the panel's number fields: a drag changes them (with the hidden cursor), a click starts typing, Enter, Esc, Up and Down work as in the panel, and confirming an empty field clears the filter (`NumberField`'s `onClear`). A drag from an empty field starts at the filter's usual value (scale and saturation at 1).
+- **Input:** a press on the window never reaches what is under it. The panel's and drawer's menus skip presses the window covers, and so does the drawer's search field, which takes touches ahead of every menu (`CoverableInput`, a Geode `TextInput` subclass). Hover, the wheel and right clicks do nothing under it. Esc closes, in order: the context menu, a field being typed in (panel, layer, window), the window, the drawer, the armed object.
+
+**Checked in game (part 2, passed on 8 Dec 2026):**
+
+- Select on the top bar, right of View, opens and closes the window and lights up while it's open. The window shows Basic lit and Code grey.
+- Group ID 5 and Execute selects every object in group 5; From and To make a range; X, Rotation, Scale, Editor layer, Enter Channel and Material filter the same way; the Z layer buttons and Blending narrow it; the hue, saturation and brightness filters match what the panel shows for Unified Colors objects.
+- Replace replaces the selection, Add adds to it, and one undo takes back one Execute. Nothing matching changes nothing and says so.
+- Viewing one editor layer or locking one, the status line counts the matches it couldn't select.
+- The title bar drags the window, it stays on the screen, and its place survives a restart.
+- Clicks, the wheel and right clicks on the window never reach the panel, the drawer, its search field or the canvas under it.
+- Its fields drag (with the hidden cursor), type, clear when emptied, and take Enter, Esc, Up and Down.
+- Esc closes the window (after cancelling a field being typed in). During a playtest it steps aside and comes back after.
+- The Geode log shows a "Select:" line per Execute and no warnings.
+
+**The Camera option** (asked for on 8 Dec 2026, after part 2's test; passed in game on 8 Dec 2026):
+
+- A Camera row under the Z layer buttons: **Off**, **Move** or **Zoom**, kept between sessions (saved value `select-camera`). After a run that finds something, Move puts what it found in the middle of the free canvas at the zoom in use, and Zoom also zooms so all of it fits. Zoom zooms out as far as that takes and in no closer than 100%, or the zoom already in use when that is closer, so one small object doesn't fill the screen. A run that finds nothing leaves the camera alone. With Add, the camera goes to what the run found, not to the whole selection.
+- **Where it frames** (`Shell::framingArea`): the canvas as it is once the panel shows (it slides in for any selection), above the drawer when that is open, and, where the Select window covers the canvas, the side of the window (left, right, below or above) that fits the found objects' shape best. A side narrower than 40 points isn't used. The objects end up 14 points or more inside that area.
+- **What it frames** (`EditorBridge::boundsOf`): the box around the objects' pictures and positions. Objects sit in batch nodes at the object layer's origin, so their boxes are in the level already.
+- **Moving the camera** (`EditorBridge::glideCamera`): the zoom goes through vanilla's `EditorUI::updateZoom`, which zooms around the screen's center, keeps the camera in the level (`constrainGameLayerPosition(-100, -100)`) and rescales vanilla's canvas controls to match, then Carbon's pan puts the objects in place. Vanilla's zoom buttons keep the zoom from 0.1 to 10, in steps of 0.1 (read from the 2.2091 binary: `zoomIn`, `zoomOut`, `updateZoom`), and so does Carbon. The camera glides there in 0.3 s, easing out, with the zoom changing by the same factor each frame. It first works out where vanilla will let the camera stop (going there and back before anything draws), so the glide ends exactly there. Panning or zooming during the glide, or a playtest starting, stops it where it is.
+
+**Checked in game (the Camera option, passed on 8 Dec 2026):**
+
+- With Camera on Move, Execute centers what was found in the free canvas and keeps the zoom; on Zoom, it also fits it in view, zooming out for a big set and in to 100% for a small one (no closer than the zoom in use if that was closer); on Off, the camera stays.
+- With the window in the middle of the screen, what was found lands beside it, not under it; with the panel sliding in, not under the panel; with the drawer open, above it.
+- The glide is smooth, and wheel zooming or a middle-button pan during it takes over at once.
+- A query that finds nothing doesn't move the camera, and the choice survives a restart.
+
+**Part 3 notes (8 Dec 2026):**
+
+- **The Code tab's editor** (`ui/select/CodeEditor`) is Geode's `TextInput` in multiline mode, without wrapping or a character filter, up to 8,000 characters, filling the Basic tab's place. Opening the Code tab with nothing in it fills it with the Basic tab's query.
+  - **Colors:** `query::highlight` reads the text leniently: a string missing its quote runs to the end of its line, and an unknown character is a symbol. It sorts every piece as a keyword, property, option, name, number, string, comment or symbol, and the editor gives each letter its color (`theme::code…`) through the label's `setCharColor`. Geode's field sends its change event once its label holds the new text, so the colors are set right after each change.
+  - **Errors:** the query is checked 0.35 s after the last change, so errors don't flash while typing. The first error is underlined in red, and the status line says "Line L, column C:" and the message. Execute and Save check at once.
+  - **Keys:** the field's own (arrows, Home and End, Shift to select, Ctrl+A, C, X, pasting, a right click for Geode's text menu). InputRouter adds Tab (a tab character, which Geode's label draws four spaces wide, or the suggestion), Ctrl+Enter (Execute), Ctrl+Space (suggestions) and Esc: the list first, then typing, then the window. The wheel scrolls it three lines a notch.
+  - **Fixed after the first test (8 Dec 2026):** the caret didn't show at the start of a line, since Geode's field clips at its edge and the text started right on it; the text now starts a point in. Tab typed two spaces; it types a tab now.
+- **Suggestions** (`query::suggest`, the list is `ui/select/SuggestionList`):
+  - **What it offers:** tabs after SELECT or a comma, a tab's objects after its dot, AS and WHERE after an entry; where a condition starts, the aliases, properties, options, IS and NOT; after `alias.`, the properties and options; after `base_color.` or `detail_color.`, hue, saturation, brightness and blending; options after IS; color names or Z layers in a color's or `z_layer`'s comparison, BETWEEN or IN; and AND, OR, BETWEEN, IN, NOT and IS after a condition.
+  - **Order:** names that start with what's typed first, shorter first, then (from two letters on) names that contain it; eight at most.
+  - **When it shows:** once something is typed, right after a dot or IS, or on Ctrl+Space. The list sits under the word (above its line near the window's bottom). Up and Down move its highlight, Tab, Enter or a click take one, and Esc closes it. After one is taken, it waits for the next change.
+  - **Clicking a row** leaves the keyboard with the editor (`CoverableInput::setPassThrough`).
+- **Saving:** Save turns the status line into a field for the name. Enter or Save again keeps the query, and Esc gives up. A query that doesn't compile isn't kept. A name already used (in any case) replaces that query where it is. They live in the saved values `saved-query-names` and `saved-query-codes` (`data/SavedQueries`), saved at once.
+- **Edit code** opens the Code tab with the query, and the status line says which. Save then fills in its name, so Enter keeps it (another name saves a copy).
+- **The top bar** has a button per saved query right of Select, in the order they were saved, their names cut at 18 characters.
+  - **Overflow:** those that don't fit go into "+N", whose rows run them and open the same right-click menu.
+  - **Running:** a click runs a query with Replace and Shift-click with Add (InputRouter tells the top bar whether Shift was down when the button went down), with the window's Camera choice. A note under the button says what it did for 2.5 s, and the window's status line says it too.
+  - **The right-click menu** has Edit code, Copy code (to the clipboard) and Delete. Context menu rows can now carry rows of their own for a right click (`ContextMenu::Item::rightClick`).
+- **Font:** the editor uses Inter. Windows comes with Cascadia Mono, but its copy is under Microsoft's terms; Cascadia's and JetBrains Mono's open-licensed (OFL) copies are on GitHub, so a monospace font waits until downloading one is approved.
+- The engine's tests (`tests/query_test.cpp`) now cover the colors, the suggestions, error positions and either-color conditions too: 223 checks, all passing.
+
+**Still to check in game (part 3):**
+
+- The Code tab opens with the Basic tab's query, colored: keywords orange, properties blue, options purple, numbers green, strings tan, comments grey.
+- Typing `SELECT out` offers outlines; `outlines.` lists its objects; `WHERE o.gr` offers group; `IS ` lists options; `base_color = r` offers red. Up and Down, Tab, Enter and a click take one; Esc closes the list; Ctrl+Space opens it.
+- A mistake (`WHERE grup = 1`) gets a red underline and "Line 2, column 7: 'grup' isn't a property. Did you mean group?" shortly after typing stops; fixing it clears both.
+- Tab writes two spaces, Ctrl+Enter executes, the wheel scrolls, right click opens the text menu, and copy and paste work.
+- Save asks for a name; Enter keeps it and its button shows right of Select; a broken query isn't saved; the same name replaces the old one.
+- On the top bar: a click runs a query (with the Camera choice), Shift-click adds, and a note says what happened. Right click: Edit code opens it in the Code tab and Save keeps its name; Copy code copies it; Delete removes its button. With many saved queries, "+N" lists the rest, and right-clicking a row there opens the same menu.
+- The saved queries survive a restart.
+- After the fixes: the caret shows at the start of every line; Tab types a tab; `blending` finds objects with either color blending, `base_color IS blending` only the Base's, and `base_color IS ` suggests only blending.
 
 ### After the MVP
 
 - Per-trigger panel UIs, starting with the most used: Move, Color, Alpha, Toggle, Spawn, Rotate, Pulse. Use RobTop's editor guide for each property and drive values through the vanilla popup's `valueChanged(property, value)` so undo stays vanilla.
-- Selection tool (replacing the delete tab): filters by ID, group, color and layer.
+- Selection tool (replacing the delete tab): filters by ID, group, color and layer. *(Planned as the Select tool since 8 Dec 2026, see above.)*
 - View tool (replacing the view tab): the toggles vanilla keeps in its view tab.
 - Moving objects: Blender-style drag sliders for X, Y, rotation and scale, with step buttons. *(The Transform section does this since 28 Nov 2026, Phase 6; step buttons are left.)*
 - Zoom to cursor, accent selection tint.
@@ -642,7 +826,7 @@ The biggest risk is building on three beta dependencies that change almost daily
 | Save and Play through a hidden pause layer fails | Button does nothing or crashes | Phase 0 spike; fallback saves and opens `PlayLayer` directly |
 | Driving vanilla edit popups headlessly misbehaves | Group or layer edits lose undo | Fallback writes fields directly and records its own undo step |
 | Players rely on Space for vanilla swipe | Confusion after installing | State it in `about.md`; Space is listed in Carbon's keybinds and can be rebound |
-| 2.209 editor windows open under Carbon UI | Windows cannot be clicked | Test in Phase 7; keep Carbon nodes below their z-order |
+| 2.209 editor windows open under Carbon UI | Windows cannot be clicked | Read from the binary in Phase 7: windows sit in the running scene at z 90, above the editor layer that holds Carbon's UI, and take their presses first; Carbon leaves the mouse under them alone. Still to test in game |
 | Code reused from Tinker or Silly API without its notices | License violation | Carbon is GPL-3; keep the original copyright notices in every copied file |
 
 ### Test checklist for every release

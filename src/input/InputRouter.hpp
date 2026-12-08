@@ -1,9 +1,11 @@
 #pragma once
 
 #include "core/CarbonEditor.hpp"
+#include "input/CursorLock.hpp"
 #include "input/Gesture.hpp"
 #include "ui/MoveControl.hpp"
 #include "ui/panel/Panel.hpp"
+#include "ui/select/SelectWindow.hpp"
 
 #include <Geode/Geode.hpp>
 #include <alphalaneous.editor-touch-api/EditorTouch.hpp>
@@ -30,7 +32,7 @@ namespace carbon {
     public:
         InputRouter(
             EditorBridge& bridge, CarbonEditor& editor, HitTest const& hitTest, LassoOverlay* lasso, MoveControl* moveControl,
-            ContextMenu* menu, Drawer* drawer, Panel* panel, TopBar* topBar
+            ContextMenu* menu, Drawer* drawer, Panel* panel, TopBar* topBar, SelectWindow* selectWindow
         );
 
         // The listeners capture `this`.
@@ -55,12 +57,17 @@ namespace carbon {
         // Keys 1 to 4: the canvas controls.
         bool onToggleControl(EditorControl control);
         bool onToggleLayerLock();
+        // Vanilla's EditorPause action: Carbon takes it while it has something to close.
+        bool takePause(bool down);
         // A press on the move control's handle drags the selection along it.
         void beginMoveDrag(MoveControl::Handle handle);
         void moveDragTo(cocos2d::CCPoint screenPoint);
-        // While a panel number is dragged, the cursor jumps back from the window's left or right
-        // edge to the other side, and the drag goes on, so a value can keep changing.
-        void wrapFieldDragCursor();
+        // The number pressed (m_field or m_selectField) starts being dragged. False when it can't.
+        bool beginFieldDrag();
+        void dragField();
+        // A number's drag ended or was cut short: it ends for its owner, and the cursor shows again
+        // where the drag began.
+        void endFieldDrag();
 
         bool onTouchBegin(alpha::editor_touch::TouchAction& ret, alpha::dispatcher::Touch* touch);
         bool onTouchMoved(alpha::dispatcher::Touch* touch);
@@ -76,6 +83,14 @@ namespace carbon {
         // Whether a key goes to the editor itself: no popup is open over it, and no text field
         // (other than the drawer's search) is typing.
         bool editorHasKeyboard() const;
+        // Whether the mouse at this screen point is for Carbon's UI to hover, scroll or right-click:
+        // no popup is open over the editor, and none of the editor's windows covers the point.
+        bool mouseIsCarbons(cocos2d::CCPoint screenPoint) const;
+
+        // Who takes left presses on the canvas, as the last one found it: Carbon, another mod's
+        // canvas tool (core/ModTabs), or an armed object ahead of such a tool. Logged on change.
+        enum class CanvasOwner { Carbon, Tool, ArmedOverTool };
+        void noteCanvasOwner(CanvasOwner owner);
 
         void click(cocos2d::CCPoint world);
         // The second click of a double-click while an object is armed.
@@ -99,6 +114,7 @@ namespace carbon {
         ContextMenu* m_menu;    // the same
         Drawer* m_drawer;       // the same
         Panel* m_panel;         // the same
+        SelectWindow* m_selectWindow;  // the same
 
         Gesture m_gesture = Gesture::None;
         cocos2d::CCPoint m_start;       // touch point where the left button went down
@@ -111,8 +127,16 @@ namespace carbon {
         bool m_paintMoved = false;     // the press moved past the drag threshold
         bool m_paintStopped = false;   // vanilla showed an alert instead of placing
 
-        Panel::Field m_field = Panel::Field::AddGroup;  // the panel number pressed or dragged
+        // Whose number is pressed or dragged: the panel's (m_field) or the Select window's (m_selectField).
+        enum class FieldOwner { Panel, SelectWindow };
+        FieldOwner m_fieldOwner = FieldOwner::Panel;
+        Panel::Field m_field = Panel::Field::AddGroup;
+        SelectWindow::Field m_selectField;
         float m_fieldStartX = 0.f;     // where the mouse was then, on the screen
+        float m_fieldDistance = 0.f;   // how far the drag has moved sideways, in points
+        // Hides and holds the cursor while a number is dragged, so the drag goes on past the
+        // window's edges. Without it (the game's window not in front) the drag reads the mouse.
+        CursorLock m_cursorLock;
         std::size_t m_swatch = 0;      // the Common Colors box pressed
         MoveControl::Handle m_moveHandle = MoveControl::Handle::Both;  // the move control handle dragged
         cocos2d::CCPoint m_moveStartWorld;  // where its drag began, in the level
@@ -136,6 +160,8 @@ namespace carbon {
         bool m_leftDown = false;         // the left button is held, wherever it was pressed
         bool m_rightOwned = false;       // Carbon took the current right-button touch
         bool m_leftClosedMenu = false;   // the current left press closed the menu, so it does nothing else
+        bool m_pauseTaken = false;       // Carbon took the current press of vanilla's pause key
+        CanvasOwner m_canvasOwner = CanvasOwner::Carbon;
         std::unordered_set<int> m_ownedKeys;  // field keys whose press Carbon took; their repeats and release are Carbon's too
 
         std::vector<geode::ListenerHandle> m_listeners;

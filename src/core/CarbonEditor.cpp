@@ -47,7 +47,7 @@ carbon::CarbonEditor::CarbonEditor(EditorUI* ui) : m_bridge(ui), m_unifiedColors
     m_hitTest = std::make_unique<HitTest>(m_shell);
     m_input = std::make_unique<InputRouter>(
         m_bridge, *this, *m_hitTest, m_lasso, m_moveControl,
-        m_shell->contextMenu(), m_shell->drawer(), m_shell->panel(), m_shell->topBar()
+        m_shell->contextMenu(), m_shell->drawer(), m_shell->panel(), m_shell->topBar(), m_shell->selectWindow()
     );
 }
 
@@ -103,6 +103,7 @@ void carbon::CarbonEditor::onEditorReady() {
 void carbon::CarbonEditor::buildCatalog() {
     auto start = Clock::now();
     m_catalog = ObjectCatalog(m_bridge.buildTabs());
+    m_queryCatalogStale = true;
     double readTime = millisecondsSince(start);
 
     start = Clock::now();
@@ -147,8 +148,27 @@ bool carbon::CarbonEditor::refreshCatalog() {
     if (fresh == m_catalog) return false;
     bool objectsChanged = fresh.objects() != m_catalog.objects();
     m_catalog = std::move(fresh);
-    if (objectsChanged) m_index.build(m_catalog);
+    if (objectsChanged) {
+        m_index.build(m_catalog);
+        m_queryCatalogStale = true;
+    }
     return true;
+}
+
+carbon::query::Catalog const& carbon::CarbonEditor::queryCatalog() {
+    if (m_queryCatalogStale || m_queryNamesGeneration != names::generation()) {
+        // Saved objects are ordinary objects once placed, so queries have no saved tab.
+        std::vector<query::Catalog::Tab> tabs;
+        for (auto const& category : m_catalog.categories()) {
+            if (!category.saved) tabs.push_back({category.key, category.title, category.objectIDs});
+        }
+        m_queryCatalog = query::Catalog(std::move(tabs), [](int objectID) {
+            return std::string(names::find(objectID));
+        });
+        m_queryCatalogStale = false;
+        m_queryNamesGeneration = names::generation();
+    }
+    return m_queryCatalog;
 }
 
 std::vector<carbon::SearchIndex::Match> carbon::CarbonEditor::search(std::string_view query) {

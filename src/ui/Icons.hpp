@@ -27,6 +27,7 @@ namespace carbon {
         Eye,     // Carbon's UI shown
         EyeOff,  // hidden
         Check,   // a menu row that is on
+        Close,   // a window's cross
     };
 
     // The icon's image (a Carbon sprite name, without the mod ID), or null for one drawn in code.

@@ -28,6 +28,8 @@ namespace carbon {
             // keeps the menu open runs it and leaves the menu up (the View menu's toggles).
             std::function<bool()> checked;
             bool keepsOpen = false;
+            // Right-clicking the row opens these rows in its place (the top bar's saved queries).
+            std::function<std::vector<Item>()> rightClick;
         };
 
         static ContextMenu* create(EditorBridge& bridge);
@@ -48,9 +50,12 @@ namespace carbon {
         // leave it closed instead of opening it again.
         bool closedThisFrame(int owner) const;
         bool contains(cocos2d::CCPoint screenPoint);
+        // The rows a right click on the row under this screen point opens, or none.
+        std::vector<Item> rightClickItemsAt(cocos2d::CCPoint screenPoint);
 
         // Highlights the row under this screen point.
         void hover(cocos2d::CCPoint screenPoint);
+        void clearHover();
         // Runs every frame: keeps rows enabled as their items allow, and closes the menu when the
         // selection changes or a playtest starts.
         void refresh();

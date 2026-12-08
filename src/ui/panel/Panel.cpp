@@ -387,7 +387,8 @@ namespace {
 
 namespace carbon {
     // The panel's menu. Its contents scroll past the panel's top, under the top bar, so it takes
-    // only presses on the panel: a button scrolled under the top bar can't be clicked there.
+    // only presses on the panel: a button scrolled under the top bar can't be clicked there. Nor
+    // can one where the Select window floats above the panel.
     class PanelMenu : public CCMenu {
     public:
         static PanelMenu* create(Panel* panel) {
@@ -402,7 +403,8 @@ namespace carbon {
         }
 
         bool ccTouchBegan(CCTouch* touch, CCEvent* event) override {
-            if (!m_panel->contains(touch->getLocation())) return false;
+            auto point = touch->getLocation();
+            if (!m_panel->contains(point) || m_panel->isCovered(point)) return false;
             return CCMenu::ccTouchBegan(touch, event);
         }
 
