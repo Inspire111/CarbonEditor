@@ -5,6 +5,7 @@
 #include "ui/drawer/Drawer.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 using namespace geode::prelude;
 
@@ -16,9 +17,64 @@ namespace {
     constexpr float kCountGap = 3.f;  // between a section's title and its count
 }
 
+carbon::NodeMirror* carbon::NodeMirror::create(CCNode* target, float size) {
+    auto ret = new NodeMirror();
+    if (ret->init()) {
+        ret->m_target = target;
+        ret->setContentSize({size, size});
+        ret->autorelease();
+        return ret;
+    }
+    delete ret;
+    return nullptr;
+}
+
+void carbon::NodeMirror::visit() {
+    // Drawn whether or not it is in the node tree now: a tab may keep the buttons of pages it
+    // isn't showing out of it.
+    if (!this->isVisible() || !m_target || !m_target->isVisible()) return;
+
+    auto box = this->getContentSize();
+    auto size = m_target->getContentSize();
+    float scaleX = m_target->getScaleX();
+    float scaleY = m_target->getScaleY();
+    float longest = std::max(size.width * std::abs(scaleX), size.height * std::abs(scaleY));
+    if (longest <= 0.f) return;
+    float fit = std::min(box.width, box.height) / longest;
+
+    // The node draws with its own transform, which puts its anchor point at its position. Taking
+    // its position back out, and the anchor point's offset from its middle, puts its middle here.
+    auto anchor = m_target->isIgnoreAnchorPointForPosition() ? CCPoint{0.f, 0.f} : m_target->getAnchorPoint();
+    auto position = m_target->getPosition();
+    CCPoint middle{(0.5f - anchor.x) * size.width * scaleX, (0.5f - anchor.y) * size.height * scaleY};
+
+    kmGLPushMatrix();
+    this->transform();
+    kmGLTranslatef(box.width / 2.f, box.height / 2.f, 0.f);
+    kmGLScalef(fit, fit, 1.f);
+    kmGLTranslatef(-position.x - middle.x, -position.y - middle.y, 0.f);
+    m_target->visit();
+    kmGLPopMatrix();
+}
+
 carbon::ObjectCell* carbon::ObjectCell::create(Drawer* owner, int objectID, CCNode* icon) {
     auto ret = new ObjectCell();
     if (ret->init(owner, objectID, icon)) {
+        ret->autorelease();
+        return ret;
+    }
+    delete ret;
+    return nullptr;
+}
+
+carbon::ObjectCell* carbon::ObjectCell::createButton(Drawer* owner, CCMenuItem* button, std::string name, std::string note) {
+    auto ret = new ObjectCell();
+    ret->m_button = button;
+    ret->m_buttonName = std::move(name);
+    ret->m_buttonNote = std::move(note);
+    // The button drawn where an object's picture would be, at the same size.
+    auto icon = NodeMirror::create(button, theme::cellSize - 2 * theme::cellIconInset);
+    if (ret->init(owner, 0, icon)) {
         ret->autorelease();
         return ret;
     }

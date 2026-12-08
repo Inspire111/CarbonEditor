@@ -184,6 +184,10 @@ void carbon::drawIcon(CCDrawNode* node, Icon icon, CCPoint center, float size, c
         case Icon::Check:
             pen.polyline({{-0.65f, 0.f}, {-0.2f, -0.45f}, {0.65f, 0.45f}}, 1.2f);
             break;
+        case Icon::Close:
+            pen.line(-0.55f, -0.55f, 0.55f, 0.55f, 1.2f);
+            pen.line(-0.55f, 0.55f, 0.55f, -0.55f, 1.2f);
+            break;
         case Icon::Search:
             // A magnifier: a ring with a handle to the bottom right.
             pen.ring(-0.15f, 0.15f, 0.5f);

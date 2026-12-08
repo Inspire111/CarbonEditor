@@ -9,8 +9,14 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
+
+namespace carbon::query {
+    class Query;
+    struct Object;
+}
 
 namespace carbon {
     // The only place Carbon calls vanilla editor functions (PLAN.md, Architecture rule 1), so a
@@ -81,6 +87,19 @@ namespace carbon {
 
         // Camera
         void pan(cocos2d::CCPoint delta);
+        // The editor's zoom (the object layer's scale), and the range vanilla's zoom buttons keep it
+        // in (EditorUI::zoomIn and zoomOut, read from the 2.2091 binary).
+        float zoom() const;
+        static constexpr float kMinZoom = 0.1f;
+        static constexpr float kMaxZoom = 10.f;
+        // The box around the objects as they show, in the level.
+        std::optional<cocos2d::CCRect> boundsOf(std::vector<GameObject*> const& objects) const;
+        // Moves the camera so the level point sits at the screen point, at this zoom, gliding there
+        // over `duration` seconds (none: at once). Vanilla's updateZoom sets the zoom, and the camera
+        // stays inside the level as vanilla keeps it. Moving the camera any other way stops the glide.
+        void glideCamera(cocos2d::CCPoint levelPoint, float zoom, cocos2d::CCPoint screenPoint, float duration);
+        // Runs every frame: moves a glide on.
+        void updateCamera(float dt);
         // Called instead of vanilla's MB1 camera drag (see the .cpp).
         void suppressCameraDrag(cocos2d::CCTouch* touch);
 
@@ -113,8 +132,26 @@ namespace carbon {
         // need no background. Null if vanilla can't make a button for the ID.
         cocos2d::CCNode* createObjectIcon(int objectID, int background) const;
 
-        // Whether keyboard input goes to the editor itself, so no popup is open over it.
+        // Whether keyboard input goes to the editor itself, so no popup is open over it. The
+        // editor's own windows don't count (see EditorWindow): vanilla passes keys on through them.
         bool isFrontmost() const;
+
+        // 2.209's editor windows, by the ID vanilla's buttons pass to EditorUI::toggleWindow (read
+        // from the 2.2091 binary: onEditorCommands, onFindObject, onGridSizeIndicator, onDpadStep).
+        // They are EditorWindowPopups that stay open while the player edits. Vanilla adds them to
+        // the running scene at z 90, above the editor layer and so above Carbon's UI, and they take
+        // the presses inside their frame ahead of Carbon's menus.
+        enum class EditorWindow { Commands = 1, FindObject = 3, GridSettings = 4, MoveStep = 5 };
+        bool isWindowOpen(EditorWindow window) const;
+        // Opens the window, or closes it when it is open, as vanilla's buttons do.
+        void toggleWindow(EditorWindow window);
+        // Whether one of the editor's open windows covers this screen point (in points). Carbon
+        // leaves the mouse there to the window: no hover, wheel or right click of its own.
+        bool isOverEditorWindow(cocos2d::CCPoint screenPoint) const;
+
+        // Whether the level's object layer holds a node with this ID, such as another mod's
+        // overlay (core/ModTabs looks for other mods' canvas tools this way).
+        bool objectLayerHasChild(std::string_view id) const;
 
         // Editor state
         bool isEditMode() const;
@@ -317,6 +354,17 @@ namespace carbon {
         // one of its sides. One undo step.
         void snapToGrid(bool half);
 
+        // The Select tool (PLAN.md, "Select tool and rail changes"): every object of the level the
+        // query matches. Those a marquee could select now are in `matches`: on the editor layer
+        // shown (an editor layer 2 of 0 counts as none, as LevelEditorLayer::validGroup reads it),
+        // on no locked layer, and let through by vanilla's select filter (canSelectObject). The
+        // rest only count.
+        struct QueryRun {
+            std::vector<GameObject*> matches;
+            std::size_t elsewhere = 0;
+        };
+        QueryRun runQuery(query::Query const& query) const;
+
         // The lowest group ID no object uses yet, from the level's GroupID Offset up, as vanilla's
         // Edit Group popup offers it.
         int nextFreeGroup() const;
@@ -346,6 +394,25 @@ namespace carbon {
         void openObjectSettings();
 
     private:
+        // A screen point (not rotated with the camera) in the touch space Editor Touch API and the
+        // object layer use.
+        cocos2d::CCPoint screenToTouch(cocos2d::CCPoint screenPoint) const;
+        // Sets the zoom, then puts the level point at the touch point.
+        void applyCamera(cocos2d::CCPoint levelPoint, float zoom, cocos2d::CCPoint touchPoint);
+        struct CameraGlide {
+            cocos2d::CCPoint from;  // the level point at `at` when the glide began
+            cocos2d::CCPoint to;    // the level point there when it ends
+            float fromZoom = 1.f;
+            float toZoom = 1.f;
+            cocos2d::CCPoint at;    // in touch space
+            float elapsed = 0.f;
+            float duration = 0.f;
+            // What the glide set last, to notice the camera moving some other way.
+            cocos2d::CCPoint position;
+            float scale = 1.f;
+        };
+        std::optional<CameraGlide> m_glide;
+
         cocos2d::CCMenuItem* vanillaButton(VanillaButton button) const;
         cocos2d::CCMenuItem* buttonByID(char const* id, cocos2d::CCMenuItem* fallback) const;
 
@@ -364,6 +431,8 @@ namespace carbon {
         };
 
         ObjectState readState(GameObject* object) const;
+        // What a query reads about an object, only the parts it needs (query::Need bits).
+        void readQueryFacts(GameObject* object, unsigned needs, query::Object& facts) const;
         // Changes what differs between `from` and `to` on the object to its `to` value, through
         // vanilla's logic, and leaves everything else as it is now (vanilla's popups may have
         // changed it since, without an undo step).

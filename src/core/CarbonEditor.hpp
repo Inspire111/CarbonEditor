@@ -4,6 +4,7 @@
 #include "core/UnifiedColors.hpp"
 #include "data/ObjectCatalog.hpp"
 #include "data/SearchIndex.hpp"
+#include "query/Query.hpp"
 
 #include <memory>
 #include <string_view>
@@ -44,6 +45,9 @@ namespace carbon {
         // names arrived since it was built (on the first launch they download while the editor
         // may already be open).
         std::vector<SearchIndex::Match> search(std::string_view query);
+        // The build tabs and object names the Select tool's queries look names up in (saved
+        // objects left out), made again when the catalog or the names change.
+        query::Catalog const& queryCatalog();
 
         // A vanilla editor action from GD's keybinds, after vanilla ran it.
         void onVanillaAction(int action, bool down);
@@ -71,5 +75,8 @@ namespace carbon {
         std::unique_ptr<InputRouter> m_input;
         ObjectCatalog m_catalog;
         SearchIndex m_index;
+        query::Catalog m_queryCatalog;
+        bool m_queryCatalogStale = true;
+        unsigned m_queryNamesGeneration = 0;  // the names it was made with
     };
 }

@@ -87,10 +87,10 @@ void carbon::LeftRail::layout(CCSize screen) {
     m_toggleMenu->setContentSize({theme::railWidth, height});
 
     // Buttons stack down from the top, in two groups with a divider between them. Pause and
-    // settings are on the top bar.
+    // settings are on the top bar. The link controls toggle sits above the two buttons it enables.
     std::vector<std::vector<IconButton*>> groups{
-        {m_music, m_playtest, m_stop, m_saveAndPlay},
-        {m_link, m_unlink, m_enableLink},
+        {m_saveAndPlay, m_playtest, m_stop, m_music},
+        {m_enableLink, m_link, m_unlink},
     };
     float x = (theme::railWidth - theme::dividerWidth) / 2.f;
     float top = height - theme::railGap;
@@ -141,13 +141,16 @@ void carbon::LeftRail::refresh() {
     m_stop->setEnabled(playtesting && m_bridge.isEnabled(VanillaButton::StopPlaytest));
     m_saveAndPlay->setEnabled(!playtesting);
 
-    // Vanilla shows the link controls only when they are turned on in GD's editor settings.
+    // Vanilla shows the link controls only when they are turned on in GD's editor settings. Link
+    // and Unlink are greyed out while the toggle above them is off, so they take no click and
+    // don't flash; with it on they follow vanilla's own enable rules.
+    bool linkOn = m_bridge.areLinkControlsOn();
     m_link->setVisible(m_bridge.isShown(VanillaButton::Link));
-    m_link->setEnabled(m_bridge.isEnabled(VanillaButton::Link));
+    m_link->setEnabled(linkOn && m_bridge.isEnabled(VanillaButton::Link));
     m_unlink->setVisible(m_bridge.isShown(VanillaButton::Unlink));
-    m_unlink->setEnabled(m_bridge.isEnabled(VanillaButton::Unlink));
+    m_unlink->setEnabled(linkOn && m_bridge.isEnabled(VanillaButton::Unlink));
     m_enableLink->setVisible(m_bridge.isShown(VanillaButton::EnableLink));
     m_enableLink->setEnabled(m_bridge.isEnabled(VanillaButton::EnableLink));
-    m_enableLink->setActive(m_bridge.areLinkControlsOn());
+    m_enableLink->setActive(linkOn);
     m_dividers[0]->setVisible(!m_uiHidden && (m_link->isVisible() || m_unlink->isVisible() || m_enableLink->isVisible()));
 }

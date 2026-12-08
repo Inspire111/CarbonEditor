@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ModTabs.hpp"
 #include "data/SearchIndex.hpp"
 
 #include <Geode/Geode.hpp>
@@ -7,6 +8,7 @@
 #include <Geode/ui/TextInput.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -14,6 +16,7 @@
 
 namespace carbon {
     class CarbonEditor;
+    class CoverableInput;
     class DrawerMenu;
     class EditorBridge;
     class ObjectCell;
@@ -21,9 +24,11 @@ namespace carbon {
     class Tooltip;
 
     // The item drawer along the bottom of the screen (PLAN.md, Phase 5): a search field above
-    // collapsible sections of objects, Favorites first, then one per build tab, Saved last.
-    // Clicking an object arms it; right-clicking it adds it to Favorites or takes it out.
-    // InputRouter opens and closes the drawer and feeds it hover, right clicks and the wheel.
+    // collapsible sections of objects, Favorites first, then one per build tab, then Saved, then
+    // what other mods add to the editor's tabs (core/ModTabs, Phase 7), whose buttons the drawer
+    // shows and presses. Clicking an object arms it; right-clicking it adds it to Favorites or
+    // takes it out. InputRouter opens and closes the drawer and feeds it hover, right clicks and
+    // the wheel.
     class Drawer : public cocos2d::CCNode {
     public:
         static Drawer* create(EditorBridge& bridge, CarbonEditor& editor);
@@ -50,6 +55,10 @@ namespace carbon {
         bool contains(cocos2d::CCPoint screenPoint);
         // Whether a screen point is on the visible part of the object list.
         bool listContains(cocos2d::CCPoint screenPoint);
+        // What floats above the drawer (the Select window), so its cells and search field don't
+        // take presses there.
+        void setCoveredBy(std::function<bool(cocos2d::CCPoint)> covered);
+        bool isCovered(cocos2d::CCPoint screenPoint) const { return m_coveredBy && m_coveredBy(screenPoint); }
 
         bool isSearchFocused() const;
         // Esc: clears the search, or closes the drawer when there is nothing to clear.
@@ -105,9 +114,15 @@ namespace carbon {
         void syncCatalog();
         void clearSections();
         void fillSection(Section& section, std::vector<int> const& objectIDs);
+        void fillModTab(Section& section, ModTab const& tab);
         void fillFavorites();
         void destroyCells(Section& section);
         ObjectCell* makeCell(int objectID);
+        ObjectCell* makeButtonCell(ModTabItem const& item, std::string const& note);
+        // The first object (not a mod's button) in the laid-out rows, top to bottom.
+        ObjectCell* firstShownObject() const;
+        // Presses a mod's button cell; disarms when that turned on a canvas tool.
+        void pressButton(ObjectCell* cell);
 
         // Searching and layout.
         void onSearchChanged(std::string const& text);
@@ -154,7 +169,8 @@ namespace carbon {
         cocos2d::CCLayerColor* m_background = nullptr;
         cocos2d::CCLayerColor* m_topBorder = nullptr;
         cocos2d::CCDrawNode* m_searchBackground = nullptr;
-        geode::TextInput* m_search = nullptr;
+        CoverableInput* m_search = nullptr;
+        std::function<bool(cocos2d::CCPoint)> m_coveredBy;
         geode::Label* m_resultCount = nullptr;
         cocos2d::CCClippingNode* m_clip = nullptr;
         cocos2d::CCLayerColor* m_stencil = nullptr;
@@ -164,7 +180,9 @@ namespace carbon {
         cocos2d::CCLayerColor* m_scrollbar = nullptr;
         Tooltip* m_tooltip = nullptr;
 
-        std::vector<Section> m_sections;          // Favorites, then the catalog's categories
+        std::vector<Section> m_sections;          // Favorites, the catalog's categories, then m_modTabs
+        std::vector<ModTab> m_modTabs;            // other mods' editor tabs, as last read
+        std::unordered_set<int> m_modObjects;     // the objects those tabs hold
         std::vector<std::size_t> m_order;         // indices into m_sections, in display order
         std::unordered_set<std::string> m_collapsed;  // by section key, for this editor session
         std::vector<ObjectCell*> m_onScreen;      // the cells cull() left visible

@@ -162,6 +162,51 @@ namespace carbon::theme {
     constexpr float lockIconSize = 5.5f;
     constexpr float lockBracketGap = 2.5f;       // between the lock's bracket and the fields
 
+    // The Select window (PLAN.md, "Select tool and rail changes"), floating over the canvas.
+    constexpr float selectWindowWidth = 210.f;
+    constexpr float selectTitleHeight = 14.f;
+    constexpr float selectPadding = 5.f;          // inside the window's edges, below its title bar
+    constexpr float selectColumnGap = 8.f;        // between the Basic tab's two columns
+    constexpr float selectLabelWidth = 38.f;      // a filter's label, before its fields
+    constexpr float selectFieldWidth = 26.f;      // a From or To field
+    constexpr float selectRangeGap = 6.f;         // between From and To, with a dash in it
+    constexpr float selectSectionGap = 4.f;       // above the Z layer row and the status line
+    constexpr float selectZLayerButtonWidth = 13.f;
+    constexpr float selectStatusHeight = 9.f;
+    constexpr float selectCloseSize = 10.f;       // the title bar's cross
+    constexpr float selectCloseIconSize = 4.5f;
+    constexpr float selectTopGap = 6.f;           // below the top bar, where it first opens
+    constexpr float selectCameraButtonWidth = 22.f;
+    constexpr float selectTabGap = 1.f;           // between the title bar's tabs
+
+    // The Code tab's editor (part 3): its padding, how far a wheel notch scrolls it, and its colors.
+    constexpr float codePadding = 1.5f;
+    constexpr float codeCaretRoom = 1.f;          // inside the field, so the caret shows at a line's start
+    constexpr int codeScrollLines = 3;
+    constexpr float codeErrorStroke = 0.4f;       // half the width of the error's underline
+    constexpr float codeErrorMinWidth = 3.f;      // an error at the end of a line still shows
+    constexpr ccColor3B codeKeyword = accent;
+    constexpr ccColor3B codeProperty{0x9C, 0xC4, 0xE4};
+    constexpr ccColor3B codeOption{0xC3, 0xA6, 0xE0};
+    constexpr ccColor3B codeName = textPrimary;
+    constexpr ccColor3B codeNumber{0xB5, 0xD4, 0x9A};
+    constexpr ccColor3B codeString{0xD9, 0xB4, 0x8A};
+    constexpr ccColor3B codeComment{0x7A, 0x7A, 0x7A};
+    constexpr ccColor3B codeSymbol{0xA8, 0xA8, 0xA8};
+
+    // The suggestion list under the caret.
+    constexpr float suggestionRowHeight = 8.5f;
+    constexpr float suggestionWidth = 112.f;
+    constexpr float suggestionPaddingX = 3.f;
+    constexpr float suggestionGap = 1.f;          // between the caret's line and the list
+
+    // Moving the camera to what a query found: it glides there, and shows it inside the canvas,
+    // this far from the free area's edges. A side the Select window leaves narrower than
+    // framingMinSide isn't used.
+    constexpr float cameraGlideDuration = 0.3f;   // seconds
+    constexpr float framingMargin = 14.f;
+    constexpr float framingMinSide = 40.f;
+
     // Dragging a number in the panel changes it by one per this many points, ten with Shift.
     constexpr float scrubPointsPerStep = 3.f;
     constexpr float scrubThreshold = 2.f;        // points the mouse moves before a press is a drag

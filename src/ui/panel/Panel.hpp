@@ -78,6 +78,9 @@ namespace carbon {
         void markDirty() { m_dirty = true; }
         // Whether a screen point (in points) is on the panel.
         bool contains(cocos2d::CCPoint screenPoint);
+        // What floats above the panel (the Select window), so its buttons don't take presses there.
+        void setCoveredBy(std::function<bool(cocos2d::CCPoint)> covered) { m_coveredBy = std::move(covered); }
+        bool isCovered(cocos2d::CCPoint screenPoint) const { return m_coveredBy && m_coveredBy(screenPoint); }
 
         // Input from InputRouter, at screen points.
         void hover(cocos2d::CCPoint screenPoint);
@@ -245,6 +248,7 @@ namespace carbon {
 
         EditorBridge& m_bridge;
         UnifiedColors& m_unified;
+        std::function<bool(cocos2d::CCPoint)> m_coveredBy;
         cocos2d::CCLayerColor* m_background = nullptr;
         cocos2d::CCLayerColor* m_border = nullptr;
         cocos2d::CCNode* m_content = nullptr;  // made again by each rebuild; scrolls

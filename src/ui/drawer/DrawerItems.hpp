@@ -9,14 +9,35 @@
 namespace carbon {
     class Drawer;
 
+    // Draws another node in its own box, scaled to fit and centered, without moving it: the drawer
+    // shows other mods' buttons this way, while the buttons stay in their own tabs (hidden with
+    // vanilla's UI) and keep working there (PLAN.md, Architecture rule 3). It draws the node as
+    // it looks at the time (a toggle's state too), and nothing while the node itself is hidden.
+    class NodeMirror : public cocos2d::CCNode {
+    public:
+        static NodeMirror* create(cocos2d::CCNode* target, float size);
+        void visit() override;
+
+    private:
+        geode::Ref<cocos2d::CCNode> m_target;
+    };
+
     // One object in the drawer: vanilla's build-tab button for it, with Carbon's hover, armed and
     // favorite marks drawn over it. A menu item, so the drawer's CCMenu handles its clicks.
     class ObjectCell : public cocos2d::CCMenuItem {
     public:
         // icon is vanilla's button picture; null draws the object ID instead.
         static ObjectCell* create(Drawer* owner, int objectID, cocos2d::CCNode* icon);
+        // A button another mod put in an editor tab (core/ModTabs): the cell shows it as it looks
+        // there, and clicking the cell presses it. name and note are for the tooltip.
+        static ObjectCell* createButton(Drawer* owner, cocos2d::CCMenuItem* button, std::string name, std::string note);
 
+        // 0 for a button, which can't be armed or made a favorite.
         int objectID() const { return m_objectID; }
+        bool isButton() const { return m_button != nullptr; }
+        cocos2d::CCMenuItem* button() const { return m_button.data(); }
+        std::string const& buttonName() const { return m_buttonName; }
+        std::string const& buttonNote() const { return m_buttonNote; }
 
         void setHovered(bool hovered);
         void setArmed(bool armed);
@@ -34,6 +55,9 @@ namespace carbon {
 
         Drawer* m_owner = nullptr;  // the drawer holding this cell, which outlives it
         int m_objectID = 0;
+        geode::Ref<cocos2d::CCMenuItem> m_button;  // another mod's button, for a button cell
+        std::string m_buttonName;
+        std::string m_buttonNote;
         cocos2d::CCDrawNode* m_overlay = nullptr;
         bool m_hovered = false;
         bool m_armed = false;

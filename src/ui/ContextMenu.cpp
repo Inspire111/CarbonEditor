@@ -316,11 +316,27 @@ bool carbon::ContextMenu::contains(CCPoint screenPoint) {
     return m_open && this->boundingBox().containsPoint(screenPoint);
 }
 
+std::vector<carbon::ContextMenu::Item> carbon::ContextMenu::rightClickItemsAt(CCPoint screenPoint) {
+    if (!m_open) return {};
+    auto point = this->convertToNodeSpace(screenPoint);
+    for (std::size_t i = 0; i < m_rows.size() && i < m_items.size(); ++i) {
+        if (!m_rows[i]->boundingBox().containsPoint(point)) continue;
+        return m_items[i].rightClick ? m_items[i].rightClick() : std::vector<Item>{};
+    }
+    return {};
+}
+
 void carbon::ContextMenu::hover(CCPoint screenPoint) {
     if (!m_open) return;
     auto point = this->convertToNodeSpace(screenPoint);
     for (auto row : m_rows) {
         row->setHovered(row->boundingBox().containsPoint(point));
+    }
+}
+
+void carbon::ContextMenu::clearHover() {
+    for (auto row : m_rows) {
+        row->setHovered(false);
     }
 }
 
